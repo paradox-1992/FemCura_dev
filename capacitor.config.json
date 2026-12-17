@@ -1,0 +1,12 @@
+{
+  "appId": "com.femcura.app",
+  "appName": "FemCura",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": false,
+    "backgroundColor": "#F7F4FF"
+  }
+}

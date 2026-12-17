@@ -1,0 +1,6 @@
+{
+  "name": "FemVerse",
+  "description": "Period, ovulation, pregnancy, and cycle-synced nutrition companion powered by Luna.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

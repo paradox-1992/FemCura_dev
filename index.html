@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#F7F4FF" />
+    <title>FemCura — Care for every cycle.</title>
+    <meta
+      name="description"
+      content="FemCura: Track periods, ovulation, pregnancy, daily symptoms, and cycle-synced nutrition with Aria, your AI health companion."
+    />
+    <meta property="og:title" content="FemCura — Care for every cycle." />
+    <meta
+      property="og:description"
+      content="Track periods, ovulation, pregnancy, daily symptoms, and cycle-synced nutrition with Aria, your AI health companion."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" type="image/png" href="/assets/aistudio/ic_launcher-playstore_8771e0ca.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <script>
+      (function () {
+        try {
+          var mode = localStorage.getItem('femcura_theme_mode') || 'light';
+          var isDark =
+            mode === 'dark' ||
+            (mode === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          document.documentElement.classList.toggle('dark', isDark);
+          document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', isDark ? '#17102B' : '#F7F4FF');
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body class="bg-[var(--fc-bg)] text-[var(--fc-text)] antialiased selection:bg-[#8357E8]/25 selection:text-[var(--fc-text)]">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

@@ -1,0 +1,336 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Core cycle, pregnancy, and nutrition goals for an individual FemVerse member.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Preferred first name or display label.",
+          "maxLength": 100
+        },
+        "trackingMode": {
+          "type": "string",
+          "enum": ["cycle", "pregnancy"],
+          "description": "Active tracking mode: menstrual cycle or pregnancy."
+        },
+        "lastPeriodStart": {
+          "type": "string",
+          "description": "ISO calendar date (YYYY-MM-DD) of the most recent period start.",
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "cycleLength": {
+          "type": "integer",
+          "description": "Average menstrual cycle length in days (20-45)."
+        },
+        "periodLength": {
+          "type": "integer",
+          "description": "Average menstrual bleed duration in days (2-10)."
+        },
+        "dueDate": {
+          "type": "string",
+          "description": "Estimated pregnancy due date (YYYY-MM-DD) or empty string.",
+          "maxLength": 10
+        },
+        "calorieGoal": {
+          "type": "integer",
+          "description": "Daily target energy intake in kcal (1000-4500)."
+        },
+        "ironGoalMg": {
+          "type": "number",
+          "description": "Daily iron target in milligrams (5-60)."
+        },
+        "folateGoalMcg": {
+          "type": "integer",
+          "description": "Daily folate target in micrograms (100-1200)."
+        },
+        "magnesiumGoalMg": {
+          "type": "integer",
+          "description": "Daily magnesium target in milligrams (100-800)."
+        },
+        "waterGoalMl": {
+          "type": "integer",
+          "description": "Daily hydration target in milliliters (500-5000)."
+        },
+        "dietaryPreference": {
+          "type": "string",
+          "description": "Dietary preference for cycle-synced meal planning.",
+          "maxLength": 60
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last update."
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "trackingMode",
+        "lastPeriodStart",
+        "cycleLength",
+        "periodLength",
+        "dueDate",
+        "calorieGoal",
+        "ironGoalMg",
+        "folateGoalMcg",
+        "magnesiumGoalMg",
+        "waterGoalMl",
+        "dietaryPreference",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DailyLog": {
+      "title": "DailyLog",
+      "description": "Daily menstrual flow, symptoms, mood, energy, sleep, hydration, and reflection entry.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "flow": {
+          "type": "string",
+          "enum": ["none", "spotting", "light", "medium", "heavy"]
+        },
+        "symptoms": {
+          "type": "array",
+          "description": "Bounded list of up to 12 symptom keys."
+        },
+        "mood": {
+          "type": "string",
+          "enum": ["none", "calm", "happy", "energetic", "sensitive", "anxious", "irritable", "tired"]
+        },
+        "energy": {
+          "type": "integer",
+          "description": "Daily energy rating from 1 to 5."
+        },
+        "sleepHours": {
+          "type": "number",
+          "description": "Hours slept (0-24)."
+        },
+        "waterMl": {
+          "type": "integer",
+          "description": "Water logged in milliliters (0-6000)."
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "date",
+        "flow",
+        "symptoms",
+        "mood",
+        "energy",
+        "sleepHours",
+        "waterMl",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MealEntry": {
+      "title": "MealEntry",
+      "description": "Logged meal with calories, macros, and key women's health micronutrients (iron, folate, magnesium, calcium).",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "mealType": {
+          "type": "string",
+          "enum": ["breakfast", "lunch", "dinner", "snack"]
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "calories": {
+          "type": "integer"
+        },
+        "proteinG": {
+          "type": "number"
+        },
+        "carbsG": {
+          "type": "number"
+        },
+        "fatG": {
+          "type": "number"
+        },
+        "ironMg": {
+          "type": "number"
+        },
+        "folateMcg": {
+          "type": "integer"
+        },
+        "magnesiumMg": {
+          "type": "integer"
+        },
+        "calciumMg": {
+          "type": "integer"
+        },
+        "cycleNote": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "date",
+        "mealType",
+        "name",
+        "calories",
+        "proteinG",
+        "carbsG",
+        "fatG",
+        "ironMg",
+        "folateMcg",
+        "magnesiumMg",
+        "calciumMg",
+        "cycleNote",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "KickSession": {
+      "title": "KickSession",
+      "description": "Pregnancy fetal kick counter session record.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "gestationalWeek": {
+          "type": "integer"
+        },
+        "kickCount": {
+          "type": "integer"
+        },
+        "durationMinutes": {
+          "type": "integer"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "date",
+        "gestationalWeek",
+        "kickCount",
+        "durationMinutes",
+        "notes",
+        "createdAt"
+      ]
+    },
+    "LunaMessage": {
+      "title": "LunaMessage",
+      "description": "Conversation turn with Luna AI women's health & nutrition guide.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["user", "assistant"]
+        },
+        "content": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "phaseContext": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "role", "content", "phaseContext", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile containing cycle, pregnancy, and nutrition goals."
+    },
+    "/users/{userId}/dailyLogs/{dateId}": {
+      "schema": { "$ref": "#/entities/DailyLog" },
+      "description": "Daily period flow, symptoms, mood, energy, sleep, hydration, and notes keyed by YYYY-MM-DD."
+    },
+    "/users/{userId}/meals/{mealId}": {
+      "schema": { "$ref": "#/entities/MealEntry" },
+      "description": "Logged daily meals with macro and micronutrient breakdown."
+    },
+    "/users/{userId}/kickSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/KickSession" },
+      "description": "Fetal kick counting sessions recorded in pregnancy mode."
+    },
+    "/users/{userId}/lunaMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/LunaMessage" },
+      "description": "Persistent conversation history with Luna."
+    }
+  }
+}

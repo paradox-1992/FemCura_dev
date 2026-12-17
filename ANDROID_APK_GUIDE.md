@@ -1,0 +1,50 @@
+# Building the FemCura Android APK (GitHub + Capacitor + Android Studio)
+
+This repository is pre-configured for **Capacitor** (`com.femcura.app` / `FemCura`) with CORS support on the Express API and `VITE_API_BASE_URL` support so Aria AI chat and meal scanning work inside the Android APK.
+
+## Prerequisites
+- **Node.js 20+**
+- **Android Studio** (with Android SDK & JDK 17+)
+- **Published FemCura backend URL** (publish the app in AI Studio first so `/api/luna/chat`, `/api/nutrition/analyze-meal`, and `/api/nutrition/meal-plan` stay live for the APK)
+
+## Step-by-Step Instructions
+
+### 1. Clone from GitHub & Install Dependencies
+```bash
+git clone <your-github-repo-url>
+cd <your-repo-folder>
+npm install
+npm install @capacitor/core @capacitor/cli @capacitor/android
+```
+
+### 2. Point the APK to Your Live Backend
+Create a `.env` file in the project root with your published FemCura URL:
+```env
+VITE_API_BASE_URL="https://YOUR-PUBLISHED-FEMCURA-URL"
+```
+
+### 3. Build the Web Bundle & Create the Android Project
+```bash
+npm run build
+npx cap add android
+npx cap sync android
+```
+
+### 4. Set the FemCura App Icon
+Your Feather Crescent Play Store icon is already included at:
+`public/assets/aistudio/ic_launcher-playstore_8771e0ca.png`
+
+In Android Studio:
+1. Run `npx cap open android`.
+2. Right-click `app/src/main/res` → **New → Image Asset**.
+3. Choose **Launcher Icons (Adaptive and Legacy)**, select `ic_launcher-playstore_8771e0ca.png` as the source image, and click **Finish**.
+
+### 5. Build Your APK in Android Studio
+- **Debug APK (for testing on your phone):**
+  In Android Studio, go to **Build → Build Bundle(s) / APK(s) → Build APK(s)**.
+  Output: `android/app/build/outputs/apk/debug/app-debug.apk`
+- **Release APK / Play Store AAB:**
+  Go to **Build → Generate Signed Bundle / APK**, choose **APK** or **Android App Bundle**, create/select your keystore, and build.
+
+### Note on Google Sign-In in Firebase
+If you use Google Sign-In inside the APK, make sure your Firebase project's **Authentication → Settings → Authorized domains** includes `localhost` (which Capacitor uses under `https://localhost`) and your published app domain.

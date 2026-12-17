@@ -1,0 +1,454 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core Reusable Primitives
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidIsoDate(val) {
+      return val is string && val.size() == 10 && val.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidOptionalIsoDate(val) {
+      return val is string && (val.size() == 0 || isValidIsoDate(val));
+    }
+
+    function userProfileExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    // Entity Blueprint Validators (Pillar 2: Anti-Update-Gap)
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+        'userId',
+        'displayName',
+        'trackingMode',
+        'lastPeriodStart',
+        'cycleLength',
+        'periodLength',
+        'dueDate',
+        'calorieGoal',
+        'ironGoalMg',
+        'folateGoalMcg',
+        'magnesiumGoalMg',
+        'waterGoalMl',
+        'dietaryPreference',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'userId',
+        'displayName',
+        'trackingMode',
+        'lastPeriodStart',
+        'cycleLength',
+        'periodLength',
+        'dueDate',
+        'calorieGoal',
+        'ironGoalMg',
+        'folateGoalMcg',
+        'magnesiumGoalMg',
+        'waterGoalMl',
+        'dietaryPreference',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.userId is string &&
+      data.userId.size() <= 128 &&
+      data.userId == request.auth.uid &&
+      data.userId == userId &&
+      data.displayName is string &&
+      data.displayName.size() >= 1 &&
+      data.displayName.size() <= 100 &&
+      data.trackingMode is string &&
+      data.trackingMode.size() <= 20 &&
+      data.trackingMode in ['cycle', 'pregnancy'] &&
+      isValidIsoDate(data.lastPeriodStart) &&
+      data.cycleLength is int &&
+      data.cycleLength >= 20 &&
+      data.cycleLength <= 45 &&
+      data.periodLength is int &&
+      data.periodLength >= 2 &&
+      data.periodLength <= 10 &&
+      isValidOptionalIsoDate(data.dueDate) &&
+      data.calorieGoal is int &&
+      data.calorieGoal >= 1000 &&
+      data.calorieGoal <= 4500 &&
+      data.ironGoalMg is number &&
+      data.ironGoalMg >= 5 &&
+      data.ironGoalMg <= 60 &&
+      data.folateGoalMcg is int &&
+      data.folateGoalMcg >= 100 &&
+      data.folateGoalMcg <= 1200 &&
+      data.magnesiumGoalMg is int &&
+      data.magnesiumGoalMg >= 100 &&
+      data.magnesiumGoalMg <= 800 &&
+      data.waterGoalMl is int &&
+      data.waterGoalMl >= 500 &&
+      data.waterGoalMl <= 5000 &&
+      data.dietaryPreference is string &&
+      data.dietaryPreference.size() <= 60 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidDailyLog(data, userId, dateId) {
+      return data.keys().hasAll([
+        'userId',
+        'date',
+        'flow',
+        'symptoms',
+        'mood',
+        'energy',
+        'sleepHours',
+        'waterMl',
+        'notes',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'userId',
+        'date',
+        'flow',
+        'symptoms',
+        'mood',
+        'energy',
+        'sleepHours',
+        'waterMl',
+        'notes',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.userId is string &&
+      data.userId.size() <= 128 &&
+      data.userId == request.auth.uid &&
+      data.userId == userId &&
+      isValidIsoDate(data.date) &&
+      data.date == dateId &&
+      data.flow is string &&
+      data.flow.size() <= 20 &&
+      data.flow in ['none', 'spotting', 'light', 'medium', 'heavy'] &&
+      data.symptoms is list &&
+      data.symptoms.size() <= 12 &&
+      (data.symptoms.size() == 0 || (data.symptoms[0] is string && data.symptoms[0].size() <= 40)) &&
+      data.mood is string &&
+      data.mood.size() <= 20 &&
+      data.mood in ['none', 'calm', 'happy', 'energetic', 'sensitive', 'anxious', 'irritable', 'tired'] &&
+      data.energy is int &&
+      data.energy >= 1 &&
+      data.energy <= 5 &&
+      data.sleepHours is number &&
+      data.sleepHours >= 0 &&
+      data.sleepHours <= 24 &&
+      data.waterMl is int &&
+      data.waterMl >= 0 &&
+      data.waterMl <= 6000 &&
+      data.notes is string &&
+      data.notes.size() <= 600 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidMealEntry(data, userId) {
+      return data.keys().hasAll([
+        'userId',
+        'date',
+        'mealType',
+        'name',
+        'calories',
+        'proteinG',
+        'carbsG',
+        'fatG',
+        'ironMg',
+        'folateMcg',
+        'magnesiumMg',
+        'calciumMg',
+        'cycleNote',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'userId',
+        'date',
+        'mealType',
+        'name',
+        'calories',
+        'proteinG',
+        'carbsG',
+        'fatG',
+        'ironMg',
+        'folateMcg',
+        'magnesiumMg',
+        'calciumMg',
+        'cycleNote',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.userId is string &&
+      data.userId.size() <= 128 &&
+      data.userId == request.auth.uid &&
+      data.userId == userId &&
+      isValidIsoDate(data.date) &&
+      data.mealType is string &&
+      data.mealType.size() <= 20 &&
+      data.mealType in ['breakfast', 'lunch', 'dinner', 'snack'] &&
+      data.name is string &&
+      data.name.size() >= 1 &&
+      data.name.size() <= 120 &&
+      data.calories is int &&
+      data.calories >= 0 &&
+      data.calories <= 4000 &&
+      data.proteinG is number &&
+      data.proteinG >= 0 &&
+      data.proteinG <= 300 &&
+      data.carbsG is number &&
+      data.carbsG >= 0 &&
+      data.carbsG <= 500 &&
+      data.fatG is number &&
+      data.fatG >= 0 &&
+      data.fatG <= 250 &&
+      data.ironMg is number &&
+      data.ironMg >= 0 &&
+      data.ironMg <= 100 &&
+      data.folateMcg is int &&
+      data.folateMcg >= 0 &&
+      data.folateMcg <= 2000 &&
+      data.magnesiumMg is int &&
+      data.magnesiumMg >= 0 &&
+      data.magnesiumMg <= 1000 &&
+      data.calciumMg is int &&
+      data.calciumMg >= 0 &&
+      data.calciumMg <= 2000 &&
+      data.cycleNote is string &&
+      data.cycleNote.size() <= 300 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidKickSession(data, userId) {
+      return data.keys().hasAll([
+        'userId',
+        'date',
+        'gestationalWeek',
+        'kickCount',
+        'durationMinutes',
+        'notes',
+        'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'userId',
+        'date',
+        'gestationalWeek',
+        'kickCount',
+        'durationMinutes',
+        'notes',
+        'createdAt'
+      ]) &&
+      data.userId is string &&
+      data.userId.size() <= 128 &&
+      data.userId == request.auth.uid &&
+      data.userId == userId &&
+      isValidIsoDate(data.date) &&
+      data.gestationalWeek is int &&
+      data.gestationalWeek >= 1 &&
+      data.gestationalWeek <= 42 &&
+      data.kickCount is int &&
+      data.kickCount >= 1 &&
+      data.kickCount <= 100 &&
+      data.durationMinutes is int &&
+      data.durationMinutes >= 0 &&
+      data.durationMinutes <= 180 &&
+      data.notes is string &&
+      data.notes.size() <= 300 &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidLunaMessage(data, userId) {
+      return data.keys().hasAll([
+        'userId',
+        'role',
+        'content',
+        'phaseContext',
+        'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'userId',
+        'role',
+        'content',
+        'phaseContext',
+        'createdAt'
+      ]) &&
+      data.userId is string &&
+      data.userId.size() <= 128 &&
+      data.userId == request.auth.uid &&
+      data.userId == userId &&
+      data.role is string &&
+      data.role.size() <= 20 &&
+      data.role in ['user', 'assistant'] &&
+      data.content is string &&
+      data.content.size() >= 1 &&
+      data.content.size() <= 4000 &&
+      data.phaseContext is string &&
+      data.phaseContext.size() <= 80 &&
+      data.createdAt is timestamp;
+    }
+
+    // 1. User Profiles (Strict PII Isolation, No Directory Listing)
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'trackingMode',
+          'lastPeriodStart',
+          'cycleLength',
+          'periodLength',
+          'dueDate',
+          'calorieGoal',
+          'ironGoalMg',
+          'folateGoalMcg',
+          'magnesiumGoalMg',
+          'waterGoalMl',
+          'dietaryPreference',
+          'updatedAt'
+        ]);
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // 2. Daily Check-In Logs (Flow, Symptoms, Mood, Energy, Sleep, Water)
+      match /dailyLogs/{dateId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidIsoDate(dateId);
+        allow list: if isOwner(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidIsoDate(dateId) &&
+          isValidDailyLog(incoming(), userId, dateId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          userProfileExists(userId);
+        allow update: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidIsoDate(dateId) &&
+          isValidDailyLog(incoming(), userId, dateId) &&
+          incoming().userId == existing().userId &&
+          incoming().date == existing().date &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'flow',
+            'symptoms',
+            'mood',
+            'energy',
+            'sleepHours',
+            'waterMl',
+            'notes',
+            'updatedAt'
+          ]) &&
+          userProfileExists(userId);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidIsoDate(dateId);
+      }
+
+      // 3. Nutrition Meal Diary Entries
+      match /meals/{mealId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(mealId);
+        allow list: if isOwner(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(mealId) &&
+          isValidMealEntry(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          userProfileExists(userId);
+        allow update: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(mealId) &&
+          isValidMealEntry(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'date',
+            'mealType',
+            'name',
+            'calories',
+            'proteinG',
+            'carbsG',
+            'fatG',
+            'ironMg',
+            'folateMcg',
+            'magnesiumMg',
+            'calciumMg',
+            'cycleNote',
+            'updatedAt'
+          ]) &&
+          userProfileExists(userId);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(mealId);
+      }
+
+      // 4. Pregnancy Kick Counter Sessions
+      match /kickSessions/{sessionId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(sessionId);
+        allow list: if isOwner(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(sessionId) &&
+          isValidKickSession(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          userProfileExists(userId);
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(sessionId);
+      }
+
+      // 5. Luna AI Chat History
+      match /lunaMessages/{messageId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(messageId);
+        allow list: if isOwner(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(messageId) &&
+          isValidLunaMessage(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          userProfileExists(userId);
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(messageId);
+      }
+    }
+  }
+}

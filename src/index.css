@@ -1,0 +1,218 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "DM Serif Display", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  /* Light Theme — FemCura Default (from Color.kt & Theme.kt) */
+  --fc-bg: #F7F4FF;
+  --fc-surface: #FFFFFF;
+  --fc-surface-muted: #F0EAFB;
+  --fc-surface-subtle: #F4EFFC;
+  --fc-text: #2A1745;
+  --fc-text-secondary: #6E5F8A;
+  --fc-border: #E6DFF5;
+  --fc-ring-track: #EAE3F8;
+  --fc-shadow: 0 4px 20px rgba(42, 23, 69, 0.06);
+  --fc-shadow-elevated: 0 10px 30px rgba(42, 23, 69, 0.12);
+
+  /* Brand Palette */
+  --fc-brand-violet: #8357E8;
+  --fc-brand-pink: #C44B8F;
+  --fc-brand-coral: #EA5C36;
+
+  /* Cycle Phase Semantic Colors */
+  --fc-phase-period: #E63946;
+  --fc-phase-follicular: #FF9E6D;
+  --fc-phase-fertile: #2BB3A3;
+  --fc-phase-ovulation: #1E9E6A;
+  --fc-phase-luteal: #8357E8;
+  --fc-success: #2EAB66;
+  --fc-warning: #F2A93B;
+
+  /* Mobile Safe-Area Insets (dynamically synced for Android edge-to-edge & iOS notch) */
+  --fc-safe-top: env(safe-area-inset-top, 0px);
+  --fc-safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.dark {
+  /* Dark Theme — FemCura Deep Plum (from Color.kt & Theme.kt) */
+  --fc-bg: #17102B;
+  --fc-surface: #241A40;
+  --fc-surface-muted: #2E2150;
+  --fc-surface-subtle: #20163A;
+  --fc-text: #FFFFFF;
+  --fc-text-secondary: #C9BEE3;
+  --fc-border: #3A2C5E;
+  --fc-ring-track: #352759;
+  --fc-shadow: 0 6px 24px rgba(0, 0, 0, 0.32);
+  --fc-shadow-elevated: 0 14px 36px rgba(0, 0, 0, 0.45);
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+    color-scheme: light;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior-y: none;
+    background-color: var(--fc-bg);
+    color: var(--fc-text);
+  }
+
+  html.dark {
+    color-scheme: dark;
+  }
+
+  body {
+    background-color: var(--fc-bg);
+    color: var(--fc-text);
+    transition: background-color 180ms ease, color 180ms ease;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Designer Brand Signature Utilities */
+.fc-gradient {
+  background: linear-gradient(135deg, #8357E8 0%, #C44B8F 52%, #EA5C36 100%);
+}
+
+.fc-gradient-soft {
+  background: linear-gradient(135deg, rgba(131, 87, 232, 0.14) 0%, rgba(196, 75, 143, 0.12) 52%, rgba(234, 92, 54, 0.14) 100%);
+}
+
+.fc-gradient-text {
+  background: linear-gradient(135deg, #8357E8 0%, #C44B8F 52%, #EA5C36 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.fc-card {
+  background-color: var(--fc-surface);
+  border: 1px solid var(--fc-border);
+  border-radius: 22px;
+  box-shadow: var(--fc-shadow);
+}
+
+.fc-card-muted {
+  background-color: var(--fc-surface-muted);
+  border: 1px solid var(--fc-border);
+  border-radius: 20px;
+}
+
+.fc-safe-top {
+  padding-top: var(--fc-safe-top);
+}
+
+.fc-safe-bottom {
+  padding-bottom: var(--fc-safe-bottom);
+}
+
+.fc-header-bar {
+  padding-top: var(--fc-safe-top);
+  min-height: calc(56px + var(--fc-safe-top));
+}
+
+.fc-header-bar-lg {
+  padding-top: calc(10px + var(--fc-safe-top));
+  min-height: calc(64px + var(--fc-safe-top));
+}
+
+.fc-btn-primary {
+  background: linear-gradient(135deg, #8357E8 0%, #C44B8F 52%, #EA5C36 100%);
+  color: #FFFFFF;
+  border-radius: 9999px;
+  font-weight: 600;
+  box-shadow: 0 8px 20px rgba(131, 87, 232, 0.28);
+  transition: transform 140ms ease, opacity 140ms ease, box-shadow 140ms ease;
+}
+
+.fc-btn-primary:hover:not(:disabled) {
+  opacity: 0.96;
+  box-shadow: 0 10px 24px rgba(196, 75, 143, 0.34);
+}
+
+.fc-btn-primary:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.fc-btn-secondary {
+  background-color: var(--fc-surface);
+  color: var(--fc-text);
+  border: 1px solid var(--fc-border);
+  border-radius: 9999px;
+  font-weight: 600;
+  transition: background-color 140ms ease, transform 140ms ease;
+}
+
+.fc-btn-secondary:hover:not(:disabled) {
+  background-color: var(--fc-surface-muted);
+}
+
+.fc-aria-orb {
+  background: radial-gradient(circle at 30% 25%, #FFD9EC 0%, #C9B8FF 36%, #9FD8FF 68%, #FFC4A3 100%);
+  box-shadow:
+    0 0 60px rgba(131, 87, 232, 0.35),
+    0 0 110px rgba(234, 92, 54, 0.2),
+    inset 0 0 28px rgba(255, 255, 255, 0.65);
+}
+
+@keyframes fc-orb-breathe {
+  0%, 100% {
+    transform: scale(1) rotate(0deg);
+  }
+  50% {
+    transform: scale(1.06) rotate(8deg);
+  }
+}
+
+.fc-orb-animate {
+  animation: fc-orb-breathe 4.5s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Hide bulky desktop scrollbars for a native mobile-app look while keeping wheel, touch, and drag scrolling active */
+* {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+*::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.is-dragging-scroll,
+.is-dragging-scroll * {
+  user-select: none !important;
+  cursor: grabbing !important;
+  scroll-snap-type: none !important;
+}
+
