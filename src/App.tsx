@@ -783,13 +783,19 @@ function FemVerseWorkspace() {
     const uid = user?.uid ?? 'local_preview';
     const u = { ...userMsg, userId: uid };
     const a = { ...assistantMsg, userId: uid };
-    const nextMessages = [...lunaMessages, u, a];
-    setLunaMessages(nextMessages);
+    setLunaMessages((prev) => {
+      const next = [...prev, u, a];
+      if (!user) {
+        saveGuestLunaMessages(next);
+      }
+      return next;
+    });
     if (user) {
-      await createLunaMessage(user.uid, u);
-      await createLunaMessage(user.uid, a);
-    } else {
-      saveGuestLunaMessages(nextMessages);
+      try {
+        await Promise.all([createLunaMessage(user.uid, u), createLunaMessage(user.uid, a)]);
+      } catch (err) {
+        console.warn('Could not sync Aria chat turn to Firestore:', err);
+      }
     }
   }
 
@@ -1912,43 +1918,74 @@ function FemVerseWorkspace() {
       )}
 
       {/* Designer FloatingPillTabBar (hidden on mobile Chat tab so keyboard & composer get full screen) */}
-      {activeTab !== 'chat' && (
-        <nav
-          aria-label="Mobile navigation"
-          className="lg:hidden fixed bottom-[calc(12px+var(--fc-safe-bottom))] left-3 right-3 z-40 pointer-events-none flex justify-center"
-        >
-          <div
-            className="pointer-events-auto w-full max-w-md rounded-full bg-[var(--fc-surface)]/95 backdrop-blur-md border border-[var(--fc-border)] p-1.5 flex items-center justify-between gap-1"
-            style={{ boxShadow: 'var(--fc-shadow-elevated)' }}
+      {activeTab !== 'chat' && (() => {
+        const activeMobileIdx = mobileBottomItems.findIndex((item) => item.id === activeTab);
+        const activeFlex = 1.65;
+        const totalFlex = Math.max(1, mobileBottomItems.length - 1 + activeFlex);
+        const pillWidthPct = (activeFlex / totalFlex) * 100;
+        const pillTranslatePct = activeMobileIdx >= 0 ? (activeMobileIdx / activeFlex) * 100 : 0;
+
+        return (
+          <nav
+            aria-label="Mobile navigation"
+            className="lg:hidden fixed bottom-[calc(12px+var(--fc-safe-bottom))] left-3 right-3 z-40 pointer-events-none flex justify-center"
           >
-            {mobileBottomItems.map((item) => {
-              const Icon = item.icon;
-              const active = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => navigateTo(item.id)}
-                  aria-label={item.label}
-                  aria-current={active ? 'page' : undefined}
-                  className={`min-h-[46px] rounded-full flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                    active
-                      ? 'fc-gradient text-white px-4 flex-[1.5] shadow-sm'
-                      : 'text-[var(--fc-text-secondary)] hover:text-[var(--fc-text)] hover:bg-[var(--fc-surface-muted)] flex-1 px-2'
+            <div
+              className="pointer-events-auto w-full max-w-md rounded-full bg-[var(--fc-surface)]/95 backdrop-blur-md border border-[var(--fc-border)] p-1.5"
+              style={{ boxShadow: 'var(--fc-shadow-elevated)' }}
+            >
+              <div className="relative flex items-center w-full">
+                {/* GPU-accelerated sliding active pill */}
+                <div
+                  aria-hidden="true"
+                  className={`absolute inset-y-0 left-0 rounded-full fc-gradient shadow-sm pointer-events-none will-change-transform transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                    activeMobileIdx >= 0 ? 'opacity-100' : 'opacity-0'
                   }`}
-                >
-                  <Icon className="w-[19px] h-[19px] shrink-0" />
-                  {active && (
-                    <span className="text-xs font-bold tracking-tight truncate">
-                      {item.label}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        </nav>
-      )}
+                  style={{
+                    width: `${pillWidthPct}%`,
+                    transform: `translate3d(${pillTranslatePct}%, 0, 0)`,
+                  }}
+                />
+
+                {mobileBottomItems.map((item) => {
+                  const Icon = item.icon;
+                  const active = activeTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => navigateTo(item.id)}
+                      aria-label={item.label}
+                      aria-current={active ? 'page' : undefined}
+                      style={{
+                        flexGrow: activeMobileIdx >= 0 && active ? activeFlex : 1,
+                      }}
+                      className={`relative z-10 basis-0 min-w-0 min-h-[46px] px-2 rounded-full flex items-center justify-center cursor-pointer select-none transition-[flex-grow,color,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-95 ${
+                        active
+                          ? 'text-white'
+                          : 'text-[var(--fc-text-secondary)] hover:text-[var(--fc-text)]'
+                      }`}
+                    >
+                      <Icon
+                        className={`w-[19px] h-[19px] shrink-0 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                          active ? 'scale-105' : 'scale-100'
+                        }`}
+                      />
+                      <span
+                        className={`text-xs font-bold tracking-tight whitespace-nowrap overflow-hidden transition-[max-width,opacity,margin] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                          active ? 'max-w-[74px] opacity-100 ml-1.5' : 'max-w-0 opacity-0 ml-0'
+                        }`}
+                      >
+                        {item.label}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </nav>
+        );
+      })()}
     </div>
   );
 }

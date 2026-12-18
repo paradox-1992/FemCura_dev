@@ -462,6 +462,7 @@ export function LunaAssistantView({
       const decoder = new TextDecoder();
       let buffer = '';
       let fullReply = '';
+      let streamDone = false;
 
       const processChunk = (chunk: string) => {
         const line = chunk.trim();
@@ -481,9 +482,12 @@ export function LunaAssistantView({
           setStreamingText(fullReply);
           if (fromVoiceCall) setVoiceLastReply(fullReply);
         }
+        if (parsed.done) {
+          streamDone = true;
+        }
       };
 
-      while (true) {
+      while (!streamDone) {
         const { done, value } = await reader.read();
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
@@ -493,10 +497,14 @@ export function LunaAssistantView({
 
         for (const chunk of parts) {
           processChunk(chunk);
+          if (streamDone) break;
         }
       }
-      if (buffer.trim()) {
+      if (!streamDone && buffer.trim()) {
         processChunk(buffer);
+      }
+      if (streamDone) {
+        reader.cancel().catch(() => undefined);
       }
 
       const finalText = fullReply.trim();
@@ -521,9 +529,14 @@ export function LunaAssistantView({
         createdAtMs: now + 1,
       };
 
+      // Clear streaming state and unlock composer immediately; persist turn in background
+      // so slow mobile/Firestore writes never freeze the chat with "preparing your guidance...".
       setPendingUserText('');
       setStreamingText('');
-      await onSaveTurn(userMsg, assistantMsg);
+      setIsSending(false);
+      void Promise.resolve(onSaveTurn(userMsg, assistantMsg)).catch((saveErr) => {
+        console.warn('Failed to persist Aria chat turn:', saveErr);
+      });
 
       if (fromVoiceCall) {
         setVoiceLastReply(finalText);
