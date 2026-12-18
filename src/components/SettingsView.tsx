@@ -245,7 +245,7 @@ export function SettingsView({
       {
         id: 'light',
         title: 'Light',
-        desc: 'Soft lavender-white canvas with crisp plum typography (Default)',
+        desc: 'Soft lavender-white canvas with crisp plum typography',
         icon: Sun,
         previewBg: '#F7F4FF',
         previewCard: '#FFFFFF',
@@ -261,7 +261,7 @@ export function SettingsView({
       {
         id: 'system',
         title: 'System Default',
-        desc: 'Automatically matches your device appearance setting',
+        desc: 'Automatically matches your device appearance setting (Default)',
         icon: Monitor,
         previewBg: 'linear-gradient(135deg, #F7F4FF 50%, #17102B 50%)',
         previewCard: '#8357E8',

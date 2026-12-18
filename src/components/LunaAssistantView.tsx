@@ -781,7 +781,7 @@ export function LunaAssistantView({
                   bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
                 }, 120);
               }}
-              placeholder="Ask Aria anything..."
+              placeholder="Ask about cycle, pregnancy, or nutrition..."
               className="flex-1 bg-transparent text-sm text-[var(--fc-text)] placeholder:text-[var(--fc-text-secondary)] focus:outline-none min-w-0"
             />
             <button

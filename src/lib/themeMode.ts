@@ -13,7 +13,7 @@ export function getStoredThemeMode(): ThemeMode {
   } catch {
     // ignore storage errors
   }
-  return 'light';
+  return 'system';
 }
 
 export function resolveIsDark(mode: ThemeMode): boolean {
