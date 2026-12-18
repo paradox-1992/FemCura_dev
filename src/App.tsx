@@ -12,7 +12,6 @@ import {
   Droplet,
   Gem,
   Home,
-  LogIn,
   LogOut,
   MessageCircleHeart,
   Settings,
@@ -28,7 +27,7 @@ import {
   SYMPTOM_OPTIONS,
   toIsoDate,
 } from './lib/cycleMath';
-import { auth, signInWithGoogle, signOutUser } from './lib/firebase';
+import { auth, formatAuthError, signInWithGoogle, signOutUser } from './lib/firebase';
 import { initTouchDragScroll } from './lib/touchDragScroll';
 import { useThemeMode } from './lib/themeMode';
 import { FEMCURA_MEDIA } from './lib/femcuraMedia';
@@ -48,6 +47,7 @@ import {
   saveUserProfile,
 } from './lib/firestoreService';
 import { FemVerseLogo } from './components/FemVerseLogo';
+import { GoogleSignInButton } from './components/GoogleSignInButton';
 import { OnboardingFlow, type OnboardingResult } from './components/OnboardingFlow';
 import { HomeDashboardView } from './components/HomeDashboardView';
 import { PeriodsHomeView } from './components/PeriodsHomeView';
@@ -149,6 +149,7 @@ function FemVerseWorkspace() {
   const [user, setUser] = useState<User | null>(null);
   const [profileExistsInDb, setProfileExistsInDb] = useState(false);
   const [loadingCloud, setLoadingCloud] = useState(false);
+  const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState('');
 
   const [profile, setProfile] = useState<UserProfile>(() =>
@@ -389,29 +390,38 @@ function FemVerseWorkspace() {
   }, [profile, userGoal, cyclePhase, pregnancyStage, selectedDate, selectedLog, dayNutrition]);
 
   async function handleSignIn() {
+    if (signingIn) return;
+    setSigningIn(true);
     setAuthError('');
     try {
-      await signInWithGoogle();
+      const cred = await signInWithGoogle();
+      const firstName = cred.user.displayName?.split(' ')[0] || 'there';
+      showToast(`Signed in as ${firstName} · Cloud backup active`);
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Google sign-in was cancelled.');
+      setAuthError(formatAuthError(err));
+    } finally {
+      setSigningIn(false);
     }
   }
 
   async function handleLoginExisting() {
+    if (signingIn) return;
+    setSigningIn(true);
     setAuthError('');
     try {
-      await signInWithGoogle();
+      const cred = await signInWithGoogle();
       try {
         window.localStorage.setItem(ONBOARDING_STORAGE_KEY, 'true');
       } catch {
         // ignore
       }
       setShowOnboarding(false);
-      showToast('Welcome back to FemCura!');
+      const firstName = cred.user.displayName?.split(' ')[0] || 'back';
+      showToast(`Welcome ${firstName} to FemCura!`);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Google sign-in was cancelled.';
-      setAuthError(msg);
-      showToast('Sign-in cancelled');
+      setAuthError(formatAuthError(err));
+    } finally {
+      setSigningIn(false);
     }
   }
 
@@ -755,6 +765,8 @@ function FemVerseWorkspace() {
         initialCycleLength={profile.cycleLength}
         onComplete={handleOnboardingComplete}
         onLoginExisting={handleLoginExisting}
+        loginPending={signingIn}
+        authError={authError}
         onSkip={handleSkipOnboarding}
       />
     );
@@ -860,14 +872,28 @@ function FemVerseWorkspace() {
 
         <div className="pt-4 border-t border-[var(--fc-border)] space-y-2.5">
           {user ? (
-            <div className="space-y-2">
-              <div className="space-y-0.5">
-                <div className="text-xs font-semibold text-[var(--fc-text)] truncate">
-                  {user.displayName || profile.displayName}
-                </div>
-                <div className="text-[11px] text-[#2EAB66] inline-flex items-center gap-1.5 font-medium">
-                  <Cloud className="w-3.5 h-3.5" />
-                  {loadingCloud ? 'Syncing records...' : 'Cloud sync active'}
+            <div className="space-y-2.5">
+              <div className="flex items-center gap-2.5">
+                {user.photoURL ? (
+                  <img
+                    src={user.photoURL}
+                    alt={user.displayName || profile.displayName}
+                    referrerPolicy="no-referrer"
+                    className="w-9 h-9 rounded-full object-cover ring-2 ring-[#8357E8]/30 shrink-0"
+                  />
+                ) : (
+                  <div className="w-9 h-9 rounded-full fc-gradient text-white font-display text-base flex items-center justify-center shrink-0">
+                    {(user.displayName?.[0] || profile.displayName[0] || 'F').toUpperCase()}
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-[var(--fc-text)] truncate">
+                    {user.displayName || profile.displayName}
+                  </div>
+                  <div className="text-[11px] text-[#2EAB66] inline-flex items-center gap-1 font-medium">
+                    <Cloud className="w-3 h-3 shrink-0" />
+                    <span className="truncate">{loadingCloud ? 'Syncing records...' : 'Cloud sync active'}</span>
+                  </div>
                 </div>
               </div>
               <button
@@ -880,16 +906,14 @@ function FemVerseWorkspace() {
               </button>
             </div>
           ) : (
-            <button
-              type="button"
+            <GoogleSignInButton
+              variant="compact"
+              loading={signingIn}
+              label="Sign in with Google"
               onClick={() => void handleSignIn()}
-              className="w-full min-h-[44px] px-4 text-xs fc-btn-primary inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
-            >
-              <LogIn className="w-3.5 h-3.5" />
-              Sign in with Google
-            </button>
+            />
           )}
-          {authError && <p className="text-[11px] text-[#E63946]">{authError}</p>}
+          {authError && <p className="text-[11px] text-[#E63946] leading-snug">{authError}</p>}
         </div>
       </aside>
 
@@ -1158,6 +1182,7 @@ function FemVerseWorkspace() {
         <SettingsView
           user={user}
           loadingCloud={loadingCloud}
+          signingIn={signingIn}
           authError={authError}
           profile={profile}
           nutritionPrefs={nutritionPrefs}

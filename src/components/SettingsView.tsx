@@ -11,7 +11,6 @@ import {
   Droplet,
   FileText,
   Info,
-  LogIn,
   LogOut,
   MessageSquare,
   Monitor,
@@ -31,12 +30,14 @@ import {
 import { addDays } from '../lib/cycleMath';
 import { resolveIsDark, type ThemeMode } from '../lib/themeMode';
 import { FemVerseLogo } from './FemVerseLogo';
+import { GoogleSignInButton } from './GoogleSignInButton';
 import { NutritionSettingsScreens } from './NutritionSettingsScreens';
 import type { NutritionPreferences, ReminderPrefs, UserGoal, UserProfile } from '../types';
 
 interface SettingsViewProps {
   user: User | null;
   loadingCloud: boolean;
+  signingIn?: boolean;
   authError: string;
   profile: UserProfile;
   nutritionPrefs: NutritionPreferences;
@@ -75,6 +76,7 @@ type DueDateMethod = 'lmp' | 'conception' | 'ivf';
 export function SettingsView({
   user,
   loadingCloud,
+  signingIn = false,
   authError,
   profile,
   nutritionPrefs,
@@ -338,9 +340,18 @@ export function SettingsView({
 
         <div className="flex-1 overflow-y-auto px-5 py-6 max-w-lg w-full mx-auto space-y-5">
           <div className="flex flex-col items-center gap-2.5 py-2">
-            <div className="w-20 h-20 rounded-full fc-gradient text-white font-display text-3xl flex items-center justify-center shadow-md">
-              {(nameDraft.trim()[0] || 'F').toUpperCase()}
-            </div>
+            {user?.photoURL ? (
+              <img
+                src={user.photoURL}
+                alt={user.displayName || nameDraft || 'Profile'}
+                referrerPolicy="no-referrer"
+                className="w-20 h-20 rounded-full object-cover ring-4 ring-[#8357E8]/25 shadow-md"
+              />
+            ) : (
+              <div className="w-20 h-20 rounded-full fc-gradient text-white font-display text-3xl flex items-center justify-center shadow-md">
+                {(nameDraft.trim()[0] || 'F').toUpperCase()}
+              </div>
+            )}
             <div className="text-xs text-[var(--fc-text-secondary)]">
               {user?.email || 'Local FemCura Profile'}
             </div>
@@ -748,21 +759,35 @@ export function SettingsView({
         <section className="fc-card p-5 space-y-4">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-3.5 min-w-0">
-              <div className="w-13 h-13 rounded-full fc-gradient text-white font-display text-2xl flex items-center justify-center shrink-0">
-                {(profile.displayName[0] || 'F').toUpperCase()}
-              </div>
+              {user?.photoURL ? (
+                <img
+                  src={user.photoURL}
+                  alt={user.displayName || profile.displayName}
+                  referrerPolicy="no-referrer"
+                  className="w-13 h-13 rounded-full object-cover ring-2 ring-[#8357E8]/30 shrink-0"
+                />
+              ) : (
+                <div className="w-13 h-13 rounded-full fc-gradient text-white font-display text-2xl flex items-center justify-center shrink-0">
+                  {(user?.displayName?.[0] || profile.displayName[0] || 'F').toUpperCase()}
+                </div>
+              )}
               <div className="min-w-0">
                 <h2 className="text-base font-bold text-[var(--fc-text)] truncate">
                   {user?.displayName || profile.displayName}
                 </h2>
                 {user ? (
-                  <p className="text-xs text-[#2EAB66] inline-flex items-center gap-1 font-medium">
-                    <Cloud className="w-3.5 h-3.5" />
-                    {loadingCloud ? 'Syncing...' : 'Cloud backup active'}
-                  </p>
+                  <div className="space-y-0.5">
+                    {user.email && (
+                      <p className="text-[11px] text-[var(--fc-text-secondary)] truncate">{user.email}</p>
+                    )}
+                    <p className="text-xs text-[#2EAB66] inline-flex items-center gap-1 font-medium">
+                      <Cloud className="w-3.5 h-3.5" />
+                      {loadingCloud ? 'Syncing...' : 'Cloud backup active'}
+                    </p>
+                  </div>
                 ) : (
                   <p className="text-xs text-[var(--fc-text-secondary)]">
-                    Sign in to back up & sync across devices
+                    Sign in with Google to back up & sync across devices
                   </p>
                 )}
               </div>
@@ -791,17 +816,16 @@ export function SettingsView({
                 Sign Out
               </button>
             ) : (
-              <button
-                type="button"
+              <GoogleSignInButton
+                loading={signingIn}
+                label="Continue with Google"
                 onClick={() => void onSignIn()}
-                className="w-full min-h-[46px] fc-btn-primary text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <LogIn className="w-4 h-4" />
-                Login or Signup with Google
-              </button>
+              />
             )}
           </div>
-          {authError && <p className="text-xs text-[#E63946] font-medium">{authError}</p>}
+          {authError && (
+            <p className="text-xs text-[#E63946] font-medium leading-relaxed">{authError}</p>
+          )}
         </section>
 
         {/* Quick Dark / Light Mode Theme Toggle */}

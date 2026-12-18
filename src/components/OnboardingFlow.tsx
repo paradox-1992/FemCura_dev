@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Bell, Check, ChevronLeft, Loader2, Plus, Sparkles, X } from 'lucide-react';
 import { FemVerseLogo } from './FemVerseLogo';
+import { GoogleSignInButton } from './GoogleSignInButton';
 import { HorizontalRulerPicker } from './HorizontalRulerPicker';
 import { NutritionPlanProgressScreen } from './NutritionPlanProgressScreen';
 import { HorizontalNumberWheel, VerticalNumberWheel } from './OnboardingWheelPickers';
@@ -39,6 +40,8 @@ interface OnboardingFlowProps {
   initialCycleLength: number;
   onComplete: (result: OnboardingResult) => void;
   onLoginExisting?: () => Promise<void>;
+  loginPending?: boolean;
+  authError?: string;
   onSkip?: () => void;
 }
 
@@ -253,6 +256,8 @@ export function OnboardingFlow({
   initialCycleLength,
   onComplete,
   onLoginExisting,
+  loginPending: externalLoginPending = false,
+  authError = '',
   onSkip,
 }: OnboardingFlowProps) {
   const todayIso = useMemo(() => toIsoDate(new Date()), []);
@@ -264,7 +269,8 @@ export function OnboardingFlow({
   const [splashProgress, setSplashProgress] = useState<number>(15);
   const [welcomeLoading, setWelcomeLoading] = useState(false);
   const [welcomeLegalModal, setWelcomeLegalModal] = useState<'terms' | 'privacy' | null>(null);
-  const [loginPending, setLoginPending] = useState(false);
+  const [localLoginPending, setLocalLoginPending] = useState(false);
+  const isLoggingIn = externalLoginPending || localLoginPending;
 
   const [selectedGoal, setSelectedGoal] = useState<OnboardingGoal | null>(null);
   const [age, setAge] = useState<number>(24);
@@ -667,28 +673,29 @@ export function OnboardingFlow({
               {welcomeLoading && <Loader2 className="w-4 h-4 animate-spin" />}
             </button>
 
-            <div className="text-center text-sm text-[#DDD3F2]">
-              Already have an account?{' '}
-              <button
-                type="button"
-                disabled={loginPending}
-                onClick={async () => {
-                  if (!onLoginExisting) {
-                    setStep(1);
-                    return;
-                  }
-                  setLoginPending(true);
-                  try {
-                    await onLoginExisting();
-                  } finally {
-                    setLoginPending(false);
-                  }
-                }}
-                className="font-semibold text-[#FF9E6D] hover:text-white cursor-pointer"
-              >
-                {loginPending ? 'Signing in...' : 'Log in'}
-              </button>
-            </div>
+            <GoogleSignInButton
+              variant="glass"
+              loading={isLoggingIn}
+              label="Continue with Google"
+              onClick={async () => {
+                if (!onLoginExisting) {
+                  setStep(1);
+                  return;
+                }
+                setLocalLoginPending(true);
+                try {
+                  await onLoginExisting();
+                } finally {
+                  setLocalLoginPending(false);
+                }
+              }}
+            />
+
+            {authError && (
+              <p className="text-center text-xs text-[#FFB4B4] bg-[#E63946]/20 border border-[#E63946]/40 rounded-2xl px-3.5 py-2 leading-relaxed">
+                {authError}
+              </p>
+            )}
 
             <p className="text-center text-[11px] text-[#C9BEE3] leading-relaxed">
               I agree to accept{' '}

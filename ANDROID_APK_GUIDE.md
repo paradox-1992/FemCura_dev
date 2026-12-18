@@ -46,5 +46,16 @@ In Android Studio:
 - **Release APK / Play Store AAB:**
   Go to **Build → Generate Signed Bundle / APK**, choose **APK** or **Android App Bundle**, create/select your keystore, and build.
 
-### Note on Google Sign-In in Firebase
-If you use Google Sign-In inside the APK, make sure your Firebase project's **Authentication → Settings → Authorized domains** includes `localhost` (which Capacitor uses under `https://localhost`) and your published app domain.
+### 6. Enable Native Google Sign-In inside the Android APK
+Google blocks browser popups inside Android WebViews (`403 disallowed_useragent`), so FemCura automatically uses native Google Sign-In when running inside a Capacitor APK:
+
+1. Install the native Firebase Auth plugin in your local project:
+   ```bash
+   npm install @capacitor-firebase/authentication
+   npx cap sync android
+   ```
+2. In **Firebase Console** (project `prefab-cycling-fc43l` or your own Firebase project):
+   - Go to **Project Settings → Add app → Android** with package name `com.femcura.app`.
+   - Add your Android debug/release **SHA-1 fingerprint** (in Android Studio: Gradle → `android/app/Tasks/android/signingReport`).
+   - Download `google-services.json` and place it at `android/app/google-services.json`.
+3. Under **Authentication → Sign-in method**, ensure **Google** is enabled, then rebuild the APK in Android Studio.
