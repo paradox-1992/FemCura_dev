@@ -48,6 +48,8 @@ interface NutritionViewProps {
   pregnancy: PregnancyStageInfo;
   loggedSymptoms: string[];
   meals: MealEntry[];
+  initialScreen?: 'logged' | 'report' | null;
+  onConsumeInitialScreen?: () => void;
   onSelectDate: (iso: string) => void;
   onAddMeal: (meal: MealEntry) => Promise<void>;
   onDeleteMeal: (id: string) => Promise<void>;
@@ -106,6 +108,8 @@ export function NutritionView({
   pregnancy,
   loggedSymptoms,
   meals,
+  initialScreen,
+  onConsumeInitialScreen,
   onSelectDate,
   onAddMeal,
   onDeleteMeal,
@@ -123,6 +127,12 @@ export function NutritionView({
     open: false,
     programId: null,
   });
+
+  useEffect(() => {
+    if (!initialScreen) return;
+    setAnalyticsMode(initialScreen === 'logged' ? 'logged' : 'macros');
+    onConsumeInitialScreen?.();
+  }, [initialScreen, onConsumeInitialScreen]);
 
   const [logSheetOpen, setLogSheetOpen] = useState(false);
   const [logMethod, setLogMethod] = useState<LogMethod>('menu');
@@ -198,6 +208,14 @@ export function NutritionView({
     );
   }, [dayMeals]);
 
+  const activeProgram = useMemo(
+    () =>
+      nutritionPrefs.activeProgramId
+        ? NUTRITION_PROGRAMS.find((p) => p.id === nutritionPrefs.activeProgramId) ?? null
+        : null,
+    [nutritionPrefs.activeProgramId],
+  );
+
   const plannedMeals = useMemo(() => {
     if (aiMeals && aiMeals.length > 0) return aiMeals;
     return buildPersonalizedDailyMealPlan(nutritionPrefs, targets, activeStageLabel, selectedDate);
@@ -211,6 +229,7 @@ export function NutritionView({
     nutritionPrefs.cuisine,
     nutritionPrefs.allergies,
     nutritionPrefs.wellnessGoal,
+    nutritionPrefs.activeProgramId,
     selectedDate,
   ]);
 
@@ -272,9 +291,11 @@ export function NutritionView({
   }, [selectedDate]);
 
   async function handleTogglePlannedMeal(item: PlannedMealRecipe) {
-    const existing = dayMeals.find((m) => m.name.toLowerCase() === item.name.toLowerCase());
-    if (existing) {
-      await onDeleteMeal(existing.id);
+    const matching = dayMeals.filter((m) => m.name.toLowerCase() === item.name.toLowerCase());
+    if (matching.length > 0) {
+      for (const m of matching) {
+        await onDeleteMeal(m.id);
+      }
       onNotify(`Removed ${item.slotLabel}`);
       return;
     }
@@ -366,7 +387,7 @@ export function NutritionView({
       setAiMeals(mapped);
       onNotify('Fresh AI meal plan ready');
     } catch {
-      onNotify('Using your tailored offline meal plan');
+      onNotify('AI planner unavailable right now — showing your personalized plan');
     } finally {
       setGeneratingAiPlan(false);
     }
@@ -754,10 +775,11 @@ export function NutritionView({
       {/* Personalized Daily Meal Plan Card */}
       <section className="fc-card rounded-[24px] p-4 space-y-3.5">
         <div className="flex items-center justify-between gap-2">
-          <div>
+          <div className="min-w-0">
             <h2 className="text-sm sm:text-base font-bold text-[var(--fc-text)]">Meal Plan</h2>
-            <p className="text-xs text-[var(--fc-text-secondary)]">
+            <p className="text-xs text-[var(--fc-text-secondary)] truncate">
               {readablePlanDate} · {nutritionPrefs.dietType}
+              {activeProgram ? ` · ${activeProgram.shortTitle}` : ''}
             </p>
           </div>
           <button
@@ -969,8 +991,23 @@ export function NutritionView({
 
       {/* "What are you eating?" Logging Bottom Sheet */}
       {logSheetOpen && (
-        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-end sm:items-center justify-center">
-          <div className="w-full sm:max-w-md rounded-t-[28px] sm:rounded-[28px] fc-card p-5 pb-7 space-y-5 max-h-[88dvh] overflow-y-auto no-scrollbar shadow-2xl">
+        <div
+          onClick={() => setLogSheetOpen(false)}
+          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-end sm:items-center justify-center"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-md rounded-t-[28px] sm:rounded-[28px] fc-card p-5 pb-[calc(28px+var(--fc-safe-bottom))] sm:pb-6 space-y-5 max-h-[88dvh] overflow-y-auto no-scrollbar shadow-2xl"
+          >
+            {/* Unconditionally mounted file input so Scan Meal can open picker synchronously in the user's tap gesture */}
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              onChange={handleFileChange}
+              className="hidden"
+            />
+
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 {logMethod !== 'menu' && (
@@ -1057,7 +1094,7 @@ export function NutritionView({
                   type="button"
                   onClick={() => {
                     setLogMethod('scan_meal');
-                    window.setTimeout(() => fileInputRef.current?.click(), 120);
+                    fileInputRef.current?.click();
                   }}
                   className="w-full rounded-2xl bg-[var(--fc-surface-muted)] border border-[var(--fc-border)] hover:border-[#2BB3A3] p-4 flex items-center gap-3.5 text-left cursor-pointer transition-colors"
                 >
@@ -1074,7 +1111,10 @@ export function NutritionView({
 
                 <button
                   type="button"
-                  onClick={() => setLogMethod('scan_barcode')}
+                  onClick={() => {
+                    setLogMethod('scan_barcode');
+                    fileInputRef.current?.click();
+                  }}
                   className="w-full rounded-2xl bg-[var(--fc-surface-muted)] border border-[var(--fc-border)] hover:border-[#C44B8F] p-4 flex items-center gap-3.5 text-left cursor-pointer transition-colors"
                 >
                   <span className="w-11 h-11 rounded-2xl bg-[#C44B8F]/14 text-[#C44B8F] dark:text-[#F472B6] flex items-center justify-center shrink-0">
@@ -1092,13 +1132,6 @@ export function NutritionView({
               </div>
             ) : (
               <form onSubmit={handleAnalyzeFood} className="space-y-3.5">
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  onChange={handleFileChange}
-                  className="hidden"
-                />
 
                 <input
                   type="text"

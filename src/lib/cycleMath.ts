@@ -1,4 +1,11 @@
-import type { CyclePhaseId, CyclePhaseInfo, PregnancyStageInfo, UserProfile } from '../types';
+import type {
+  CyclePhaseId,
+  CyclePhaseInfo,
+  DailyLog,
+  PastCycleRecord,
+  PregnancyStageInfo,
+  UserProfile,
+} from '../types';
 
 export const SYMPTOM_OPTIONS = [
   { id: 'cramps', label: 'Cramps' },
@@ -43,14 +50,39 @@ export function toIsoDate(date: Date): string {
   return `${y}-${m}-${d}`;
 }
 
-export function parseIsoDate(iso: string): Date {
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+export function isValidIsoDate(iso: string | undefined | null): iso is string {
+  if (!iso || !ISO_DATE_RE.test(iso)) return false;
   const [y, m, d] = iso.split('-').map(Number);
-  return new Date(y || 2026, (m || 1) - 1, d || 1, 12, 0, 0);
+  if (y < 1900 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return false;
+  const dt = new Date(y, m - 1, d, 12, 0, 0);
+  return dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d;
+}
+
+export function isPlaceholderName(name: string | undefined | null): boolean {
+  const normalized = (name || '').trim().toLowerCase();
+  return (
+    normalized === '' ||
+    normalized === 'maya' ||
+    normalized === 'friend' ||
+    normalized === 'member' ||
+    normalized === 'guest'
+  );
+}
+
+export function parseIsoDate(iso: string): Date {
+  if (!isValidIsoDate(iso)) {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12, 0, 0);
+  }
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(y, m - 1, d, 12, 0, 0);
 }
 
 export function addDays(iso: string, days: number): string {
   const dt = parseIsoDate(iso);
-  dt.setDate(dt.getDate() + days);
+  dt.setDate(dt.getDate() + (Number.isFinite(days) ? days : 0));
   return toIsoDate(dt);
 }
 
@@ -66,6 +98,58 @@ export function formatReadableDate(iso: string): string {
     month: 'short',
     day: 'numeric',
   });
+}
+
+export function getCycleVariationInfo(
+  cycleLength: number,
+  pastCycles: PastCycleRecord[],
+): {
+  variationDays: number;
+  label: string;
+  isNormal: boolean;
+} {
+  const lengths = [cycleLength, ...pastCycles.map((c) => c.cycleLength)].filter(
+    (n) => Number.isFinite(n) && n >= 15 && n <= 65,
+  );
+  if (lengths.length < 2) {
+    return { variationDays: 0, label: '0 days', isNormal: true };
+  }
+  const min = Math.min(...lengths);
+  const max = Math.max(...lengths);
+  const spread = max - min;
+  return {
+    variationDays: spread,
+    label: spread === 0 ? '0 days' : `±${Math.max(1, Math.round(spread / 2))} days`,
+    isNormal: spread <= 7,
+  };
+}
+
+export function getLatePeriodInfo(
+  lastPeriodStart: string,
+  cycleLength: number,
+  todayIso: string,
+  dailyLogs: Record<string, DailyLog>,
+): {
+  isLate: boolean;
+  lateDays: number;
+  expectedStartIso: string;
+} {
+  const safeCycle = Math.min(45, Math.max(20, Math.round(cycleLength || 28)));
+  const expectedStartIso = addDays(lastPeriodStart, safeCycle);
+  const daysPastExpected = diffDays(expectedStartIso, todayIso);
+  if (daysPastExpected < 0) {
+    return { isLate: false, lateDays: 0, expectedStartIso };
+  }
+  // Check if any flow was logged on or after expectedStartIso up to todayIso
+  for (let i = 0; i <= Math.min(daysPastExpected, 60); i++) {
+    const checkIso = addDays(expectedStartIso, i);
+    const log = dailyLogs[checkIso];
+    if (log && log.flow !== 'none') {
+      return { isLate: false, lateDays: 0, expectedStartIso };
+    }
+  }
+  const lateDays = daysPastExpected + 1;
+  return { isLate: lateDays >= 1 && lateDays <= 45, lateDays, expectedStartIso };
 }
 
 export function getCyclePhaseForDate(
@@ -286,7 +370,7 @@ export function buildDefaultProfile(userId: string, displayName: string): UserPr
   const defaultDueDate = addDays(today, 126);
   return {
     userId,
-    displayName: displayName || 'Maya',
+    displayName: displayName || 'Friend',
     trackingMode: 'cycle',
     lastPeriodStart: defaultPeriodStart,
     cycleLength: 28,

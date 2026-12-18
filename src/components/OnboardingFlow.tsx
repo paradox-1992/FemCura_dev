@@ -24,6 +24,7 @@ export type PregnancyCalcMethod = 'lmp' | 'conception' | 'ivf';
 export interface OnboardingResult {
   goal: OnboardingGoal;
   trackingMode: TrackingMode;
+  displayName?: string;
   age: number;
   lastPeriodStart: string;
   dueDate?: string;
@@ -273,6 +274,7 @@ export function OnboardingFlow({
   const isLoggingIn = externalLoginPending || localLoginPending;
 
   const [selectedGoal, setSelectedGoal] = useState<OnboardingGoal | null>(null);
+  const [firstName, setFirstName] = useState<string>('');
   const [age, setAge] = useState<number>(24);
 
   // Period/Conceive state
@@ -281,8 +283,12 @@ export function OnboardingFlow({
   );
   const [dateTouched, setDateTouched] = useState<boolean>(false);
   const [calendarToast, setCalendarToast] = useState<string | null>(null);
-  const [periodLength, setPeriodLength] = useState<number>(initialPeriodLength || 5);
-  const [cycleLength, setCycleLength] = useState<number>(initialCycleLength || 28);
+  const [periodLength, setPeriodLength] = useState<number>(
+    Math.min(10, Math.max(2, initialPeriodLength || 5)),
+  );
+  const [cycleLength, setCycleLength] = useState<number>(
+    Math.min(45, Math.max(20, initialCycleLength || 28)),
+  );
   const [planBars, setPlanBars] = useState<number[]>([0, 0, 0, 0]);
   const [showNotifPrompt, setShowNotifPrompt] = useState(false);
   const pendingResultRef = useRef<OnboardingResult | null>(null);
@@ -349,6 +355,7 @@ export function OnboardingFlow({
       return {
         goal: 'pregnancy',
         trackingMode: 'pregnancy',
+        displayName: firstName.trim() || undefined,
         age,
         lastPeriodStart: computedLmp,
         dueDate: computedDueDate,
@@ -360,12 +367,13 @@ export function OnboardingFlow({
     return {
       goal,
       trackingMode: 'cycle',
+      displayName: firstName.trim() || undefined,
       age,
       lastPeriodStart: lastPeriodDate,
       periodLength,
       cycleLength,
     };
-  }, [selectedGoal, pregPickedDate, pregMethod, todayIso, age, lastPeriodDate, periodLength, cycleLength]);
+  }, [selectedGoal, firstName, pregPickedDate, pregMethod, todayIso, age, lastPeriodDate, periodLength, cycleLength]);
 
   useEffect(() => {
     if (step !== 6) return;
@@ -435,6 +443,7 @@ export function OnboardingFlow({
     pendingResultRef.current = {
       goal: 'nutrition',
       trackingMode: 'cycle',
+      displayName: firstName.trim() || undefined,
       age,
       lastPeriodStart: lastPeriodDate,
       periodLength,
@@ -444,6 +453,7 @@ export function OnboardingFlow({
     };
     setShowNotifPrompt(true);
   }, [
+    firstName,
     wellnessGoal,
     dietType,
     activityLevel,
@@ -720,8 +730,14 @@ export function OnboardingFlow({
 
         {/* Legal Modal */}
         {welcomeLegalModal && (
-          <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-end sm:items-center justify-center p-4">
-            <div className="w-full max-w-md fc-card rounded-[28px] p-5 space-y-4 shadow-2xl">
+          <div
+            onClick={() => setWelcomeLegalModal(null)}
+            className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-end sm:items-center justify-center p-4 pb-[calc(16px+var(--fc-safe-bottom))]"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md fc-card rounded-[28px] p-5 space-y-4 shadow-2xl"
+            >
               <div className="flex items-center justify-between">
                 <h2 className="font-display text-lg font-medium text-[var(--fc-text)]">
                   {welcomeLegalModal === 'terms' ? 'Terms & Conditions' : 'Privacy Policy'}
@@ -892,18 +908,33 @@ export function OnboardingFlow({
           </div>
         )}
 
-        {/* STEP 2: Age Picker */}
+        {/* STEP 2: Name & Age Picker */}
         {step === 2 && (
-          <div className="flex-1 flex flex-col justify-between space-y-5">
+          <div className="flex-1 flex flex-col justify-between space-y-4 overflow-y-auto no-scrollbar">
             <div className="space-y-3">
               <AgeHeaderIllustration />
               <div className="text-center space-y-1">
                 <h1 className="font-display text-2xl sm:text-3xl font-medium text-[var(--fc-text)]">
-                  How old are you?
+                  Tell us about you
                 </h1>
                 <p className="text-xs text-[var(--fc-text-secondary)]">
-                  Enter your age for a more personalized experience
+                  Add your first name and age for a more personalized experience
                 </p>
+              </div>
+
+              <div className="max-w-xs mx-auto pt-1">
+                <label htmlFor="onboarding-first-name" className="sr-only">
+                  First name (optional)
+                </label>
+                <input
+                  id="onboarding-first-name"
+                  type="text"
+                  maxLength={40}
+                  value={firstName}
+                  onChange={(e) => setFirstName(e.target.value)}
+                  placeholder="Your first name (optional)"
+                  className="w-full min-h-[44px] px-4 rounded-2xl bg-[var(--fc-surface-muted)] border border-[var(--fc-border)] text-sm text-center text-[var(--fc-text)] placeholder:text-[var(--fc-text-secondary)]/70 focus:outline-none focus:border-[#8357E8]"
+                />
               </div>
             </div>
 
@@ -929,7 +960,7 @@ export function OnboardingFlow({
                   setStep(3);
                 }
               }}
-              className="fc-btn-primary w-full min-h-[50px] text-sm font-semibold cursor-pointer"
+              className="fc-btn-primary w-full min-h-[50px] text-sm font-semibold cursor-pointer shrink-0"
             >
               Next
             </button>
@@ -1565,7 +1596,7 @@ export function OnboardingFlow({
 
             <HorizontalNumberWheel
               min={2}
-              max={12}
+              max={10}
               value={periodLength}
               onChange={setPeriodLength}
               unitLabel="Days"
@@ -1608,7 +1639,7 @@ export function OnboardingFlow({
             </div>
 
             <HorizontalNumberWheel
-              min={14}
+              min={20}
               max={45}
               value={cycleLength}
               onChange={setCycleLength}
@@ -1721,8 +1752,14 @@ export function OnboardingFlow({
 
         {/* Custom Medical Condition Modal */}
         {showCustomConditionModal && (
-          <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-end sm:items-center justify-center p-4">
-            <div className="w-full max-w-sm fc-card rounded-[28px] p-5 space-y-4 shadow-2xl">
+          <div
+            onClick={() => setShowCustomConditionModal(false)}
+            className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-end sm:items-center justify-center p-4 pb-[calc(16px+var(--fc-safe-bottom))]"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-sm fc-card rounded-[28px] p-5 space-y-4 shadow-2xl"
+            >
               <div className="flex items-center justify-between">
                 <h2 className="font-display text-lg font-medium text-[var(--fc-text)]">
                   Add Custom Medical Condition

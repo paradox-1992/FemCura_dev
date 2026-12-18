@@ -167,9 +167,17 @@ export function calculateMacroTargets(prefs: NutritionPreferences): MacroTargets
     calories += 280;
   }
 
+  if (
+    (prefs.activeProgramId === 'pregnancy-trimester-plans' ||
+      prefs.activeProgramId === 'postpartum-recovery-plan') &&
+    prefs.wellnessGoal !== 'Prenatal'
+  ) {
+    calories += 180;
+  }
+
   calories = Math.min(3200, Math.max(1350, calories));
 
-  // Macro percentages calibrated to diet type & goal
+  // Macro percentages calibrated to diet type, goal & active nutrition program
   let carbPct = 0.45;
   let proteinPct = 0.27;
   let fatPct = 0.28;
@@ -190,6 +198,16 @@ export function calculateMacroTargets(prefs: NutritionPreferences): MacroTargets
     carbPct = 0.5;
     proteinPct = 0.25;
     fatPct = 0.25;
+  }
+
+  if (
+    (prefs.activeProgramId === 'pcos-inflammation-gut' ||
+      prefs.activeProgramId === 'sugar-reset-14') &&
+    prefs.dietType !== 'Keto'
+  ) {
+    carbPct = Math.min(carbPct, 0.35);
+    proteinPct = Math.max(proteinPct, 0.31);
+    fatPct = Math.max(0.2, Math.round((1 - carbPct - proteinPct) * 100) / 100);
   }
 
   return {
@@ -670,6 +688,12 @@ export function buildPersonalizedDailyMealPlan(
             ];
 
   const usedNames = new Set<string>();
+  const activeProgram = prefs.activeProgramId
+    ? NUTRITION_PROGRAMS.find((p) => p.id === prefs.activeProgramId)
+    : undefined;
+  const programShift = prefs.activeProgramId
+    ? prefs.activeProgramId.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0)
+    : 0;
 
   return slots.map((slot, idx) => {
     const candidates = RECIPE_CATALOG.filter(
@@ -686,10 +710,22 @@ export function buildPersonalizedDailyMealPlan(
         ? pool.filter((r) => r.cuisines.includes(prefs.cuisine))
         : [];
 
-    const rankedPool = cuisineMatched.length > 0 ? cuisineMatched : pool;
-    const picked =
-      rankedPool.find((r) => !usedNames.has(r.name)) ??
-      rankedPool[(dayHash + idx) % rankedPool.length];
+    const basePool = cuisineMatched.length > 0 ? [...cuisineMatched] : [...pool];
+    // Sort by program micronutrient focus when an active program targets specific nutrients
+    if (prefs.activeProgramId === 'iron-support-program') {
+      basePool.sort((a, b) => b.ironMg - a.ironMg);
+    } else if (
+      prefs.activeProgramId === 'fertility-support-program' ||
+      prefs.activeProgramId === 'pregnancy-trimester-plans'
+    ) {
+      basePool.sort((a, b) => b.folateMcg - a.folateMcg);
+    } else if (prefs.activeProgramId === 'pms-bloating-support') {
+      basePool.sort((a, b) => b.magnesiumMg - a.magnesiumMg);
+    }
+
+    const rotatedStart = (dayHash + programShift + idx) % basePool.length;
+    const rotated = [...basePool.slice(rotatedStart), ...basePool.slice(0, rotatedStart)];
+    const picked = rotated.find((r) => !usedNames.has(r.name)) ?? rotated[0];
     usedNames.add(picked.name);
 
     const calories = Math.round((targets.calories * slot.share) / 5) * 5;
@@ -698,7 +734,7 @@ export function buildPersonalizedDailyMealPlan(
     const fatG = Math.round(targets.fatG * slot.share);
 
     return {
-      id: `plan_${dateIso}_${slot.mealType}_${idx}`,
+      id: `plan_${dateIso}_${prefs.activeProgramId ?? 'default'}_${slot.mealType}_${idx}`,
       slotLabel: slot.slotLabel,
       mealType: slot.mealType,
       name: picked.name,
@@ -712,7 +748,9 @@ export function buildPersonalizedDailyMealPlan(
       calciumMg: picked.calciumMg,
       ingredients: picked.ingredients,
       recipeSteps: picked.recipeSteps,
-      cycleNote: `${picked.cycleNote} Tailored for ${stageLabel}.`,
+      cycleNote: activeProgram
+        ? `${picked.cycleNote} Aligned with ${activeProgram.shortTitle} (${stageLabel}).`
+        : `${picked.cycleNote} Tailored for ${stageLabel}.`,
       imageTone: picked.imageTone,
     };
   });

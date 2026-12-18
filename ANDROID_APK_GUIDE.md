@@ -17,10 +17,11 @@ npm install
 npm install @capacitor/core @capacitor/cli @capacitor/android
 ```
 
-### 2. Point the APK to Your Live Backend
-Create a `.env` file in the project root with your published FemCura URL:
+### 2. Live Backend URL (Already Configured)
+Packaged Capacitor APK builds automatically connect to your published FemCura backend at `https://femcura.ai.studio` for Aria AI chat, meal photo scanning, and AI meal plans.
+If you ever want to point a build at a different server, create a `.env` file in the project root:
 ```env
-VITE_API_BASE_URL="https://YOUR-PUBLISHED-FEMCURA-URL"
+VITE_API_BASE_URL="https://femcura.ai.studio"
 ```
 
 ### 3. Build the Web Bundle & Create the Android Project

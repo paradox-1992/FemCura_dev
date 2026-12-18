@@ -16,6 +16,7 @@ import { DAILY_TIPS_BY_PHASE } from '../data/dailyTips';
 import { INSIGHTS_LIBRARY } from '../data/insightsLibrary';
 import { PREGNANCY_TIPS } from '../data/pregnancyWeeks';
 import { FEMCURA_MEDIA } from '../lib/femcuraMedia';
+import { FITNESS_NOTIFY_KEY } from '../lib/localStore';
 import { ArticleCoverArt } from './ArticleCoverArt';
 import { FemVerseLogo } from './FemVerseLogo';
 import type {
@@ -82,7 +83,13 @@ export function HomeDashboardView({
 
   const [tipIndex, setTipIndex] = useState(0);
   const [selectedChip, setSelectedChip] = useState<string>(chips[0]);
-  const [fitnessNotifySaved, setFitnessNotifySaved] = useState(false);
+  const [fitnessNotifySaved, setFitnessNotifySaved] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(FITNESS_NOTIFY_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [revealHealthModal, setRevealHealthModal] = useState(false);
 
   const calExceeded = dayNutrition.calories > profile.calorieGoal;
@@ -452,7 +459,14 @@ export function HomeDashboardView({
           <div className="pt-1">
             <button
               type="button"
-              onClick={() => setFitnessNotifySaved(true)}
+              onClick={() => {
+                try {
+                  window.localStorage.setItem(FITNESS_NOTIFY_KEY, 'true');
+                } catch {
+                  // ignore storage failures
+                }
+                setFitnessNotifySaved(true);
+              }}
               className={`min-h-[42px] px-5 rounded-full text-xs font-semibold transition-all cursor-pointer ${
                 fitnessNotifySaved
                   ? 'bg-[#2EAB66]/14 text-[#2EAB66] border border-[#2EAB66]/35'
@@ -475,8 +489,13 @@ export function HomeDashboardView({
 
       {/* Reveal Health Modal */}
       {revealHealthModal && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center">
-          <div className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-[var(--fc-surface)] border-t sm:border border-[var(--fc-border)] p-5 pb-7 space-y-5 shadow-2xl">
+        <div
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setRevealHealthModal(false);
+          }}
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center"
+        >
+          <div className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-[var(--fc-surface)] border-t sm:border border-[var(--fc-border)] p-5 pb-[calc(28px+var(--fc-safe-bottom))] sm:pb-7 space-y-5 shadow-2xl">
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3">
                 <FemVerseLogo size={38} />

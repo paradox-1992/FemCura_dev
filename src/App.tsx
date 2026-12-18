@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   AlertTriangle,
@@ -20,9 +20,12 @@ import {
   X,
 } from 'lucide-react';
 import {
+  addDays,
   buildDefaultProfile,
   getCyclePhaseForDate,
   getPregnancyStage,
+  isPlaceholderName,
+  isValidIsoDate,
   parseIsoDate,
   SYMPTOM_OPTIONS,
   toIsoDate,
@@ -31,6 +34,23 @@ import { auth, formatAuthError, signInWithGoogle, signOutUser } from './lib/fire
 import { initTouchDragScroll } from './lib/touchDragScroll';
 import { useThemeMode } from './lib/themeMode';
 import { FEMCURA_MEDIA } from './lib/femcuraMedia';
+import {
+  clearScopedAccountData,
+  DEFAULT_REMINDERS,
+  loadGuestHealthData,
+  loadScopedAccountBundle,
+  ONBOARDING_STORAGE_KEY,
+  saveGuestDailyLogs,
+  saveGuestKickSessions,
+  saveGuestLunaMessages,
+  saveGuestMeals,
+  saveGuestProfile,
+  saveScopedGoal,
+  saveScopedNutritionPrefs,
+  saveScopedPastCycles,
+  saveScopedReminders,
+  saveScopedReports,
+} from './lib/localStore';
 import {
   createKickSession,
   createLunaMessage,
@@ -77,37 +97,16 @@ import type {
   UserProfile,
 } from './types';
 
-const ONBOARDING_STORAGE_KEY = 'femverse_onboarding_complete_v1';
-const PAST_CYCLES_STORAGE_KEY = 'femverse_past_cycles_v1';
-const REPORTS_STORAGE_KEY = 'femverse_medical_reports_v1';
-const GOAL_STORAGE_KEY = 'femverse_user_goal_v1';
-const REMINDERS_STORAGE_KEY = 'femverse_reminders_v1';
-const NUTRITION_PREFS_STORAGE_KEY = 'femverse_nutrition_prefs_v1';
-
-function createInitialPreviewMeals(dateIso: string): MealEntry[] {
-  return [
-    {
-      id: 'preview_breakfast',
-      userId: 'local_preview',
-      date: dateIso,
-      mealType: 'breakfast',
-      name: 'Steel-Cut Oats with Pumpkin Seeds, Berries & Chia',
-      calories: 410,
-      proteinG: 16,
-      carbsG: 54,
-      fatG: 15,
-      ironMg: 4.1,
-      folateMcg: 95,
-      magnesiumMg: 142,
-      calciumMg: 180,
-      cycleNote:
-        'Slow-release oats and pumpkin seeds support steady morning energy and magnesium intake.',
-    },
-  ];
+function extractGoogleFirstName(user: User | null): string | null {
+  const raw = user?.displayName?.trim();
+  if (!raw) return null;
+  const first = raw.split(/\s+/)[0];
+  return first && first.length > 0 ? first : null;
 }
 
 function FemVerseWorkspace() {
-  const todayIso = useMemo(() => toIsoDate(new Date()), []);
+  const [todayIso, setTodayIso] = useState<string>(() => toIsoDate(new Date()));
+  const prevTodayRef = useRef(todayIso);
   const [showOnboarding, setShowOnboarding] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem(ONBOARDING_STORAGE_KEY) !== 'true';
@@ -144,6 +143,13 @@ function FemVerseWorkspace() {
     open: boolean;
     exceededBy: number;
   }>({ open: false, exceededBy: 0 });
+  const [nutritionInitialScreen, setNutritionInitialScreen] = useState<'logged' | 'report' | null>(
+    null,
+  );
+  const [pregnancySetupOpen, setPregnancySetupOpen] = useState(false);
+  const [pregnancySetupBasis, setPregnancySetupBasis] = useState<'dueDate' | 'lmp'>('dueDate');
+  const [pregnancySetupDate, setPregnancySetupDate] = useState<string>(() => addDays(todayIso, 140));
+  const [pregnancySetupError, setPregnancySetupError] = useState('');
 
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
@@ -152,103 +158,93 @@ function FemVerseWorkspace() {
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState('');
 
-  const [profile, setProfile] = useState<UserProfile>(() =>
-    buildDefaultProfile('local_preview', 'Maya'),
-  );
-  const [nutritionPrefs, setNutritionPrefs] = useState<NutritionPreferences>(() => {
-    try {
-      const raw = window.localStorage.getItem(NUTRITION_PREFS_STORAGE_KEY);
-      if (raw) {
-        return { ...DEFAULT_NUTRITION_PREFS, ...(JSON.parse(raw) as Partial<NutritionPreferences>) };
-      }
-    } catch {
-      // ignore
-    }
-    return DEFAULT_NUTRITION_PREFS;
-  });
-  const [userGoal, setUserGoal] = useState<UserGoal>(() => {
-    try {
-      const saved = window.localStorage.getItem(GOAL_STORAGE_KEY);
-      if (saved === 'track_periods' || saved === 'get_pregnant' || saved === 'track_pregnancy') {
-        return saved;
-      }
-    } catch {
-      // ignore
-    }
-    return 'track_periods';
-  });
-  const [reminders, setReminders] = useState<ReminderPrefs>(() => {
-    try {
-      const raw = window.localStorage.getItem(REMINDERS_STORAGE_KEY);
-      if (raw) return JSON.parse(raw) as ReminderPrefs;
-    } catch {
-      // ignore
-    }
-    return {
-      periodReminder: true,
-      ovulationAlert: true,
-      dailyCheckIn: false,
-      prenatalVitamin: true,
-    };
-  });
-  const [pastCycles, setPastCycles] = useState<PastCycleRecord[]>(() => {
-    try {
-      const raw = window.localStorage.getItem(PAST_CYCLES_STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch {
-      // ignore
-    }
-    return [];
-  });
-  const [reports, setReports] = useState<MedicalReportRecord[]>(() => {
-    try {
-      const raw = window.localStorage.getItem(REPORTS_STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch {
-      // ignore
-    }
-    return [];
-  });
+  const initialGuestData = useMemo(() => loadGuestHealthData(), []);
+  const initialGuestBundle = useMemo(() => loadScopedAccountBundle('guest'), []);
 
-  const [dailyLogs, setDailyLogs] = useState<Record<string, DailyLog>>(() => ({
-    [todayIso]: {
-      id: todayIso,
-      userId: 'local_preview',
-      date: todayIso,
-      flow: 'none',
-      symptoms: [],
-      mood: 'calm',
-      energy: 4,
-      sleepHours: 7.5,
-      waterMl: 1250,
-      notes: '',
-    },
-  }));
-  const [meals, setMeals] = useState<MealEntry[]>(() => createInitialPreviewMeals(todayIso));
-  const [kickSessions, setKickSessions] = useState<KickSession[]>([]);
-  const [lunaMessages, setLunaMessages] = useState<LunaMessage[]>([]);
+  const [profile, setProfile] = useState<UserProfile>(() => initialGuestData.profile);
+  const [nutritionPrefs, setNutritionPrefs] = useState<NutritionPreferences>(
+    () => initialGuestBundle.nutritionPrefs,
+  );
+  const [userGoal, setUserGoal] = useState<UserGoal>(() => initialGuestBundle.userGoal);
+  const [reminders, setReminders] = useState<ReminderPrefs>(() => initialGuestBundle.reminders);
+  const [pastCycles, setPastCycles] = useState<PastCycleRecord[]>(
+    () => initialGuestBundle.pastCycles,
+  );
+  const [reports, setReports] = useState<MedicalReportRecord[]>(() => initialGuestBundle.reports);
+
+  const [dailyLogs, setDailyLogs] = useState<Record<string, DailyLog>>(
+    () => initialGuestData.dailyLogs,
+  );
+  const [meals, setMeals] = useState<MealEntry[]>(() => initialGuestData.meals);
+  const [kickSessions, setKickSessions] = useState<KickSession[]>(
+    () => initialGuestData.kickSessions,
+  );
+  const [lunaMessages, setLunaMessages] = useState<LunaMessage[]>(
+    () => initialGuestData.lunaMessages,
+  );
   const [savingLog, setSavingLog] = useState(false);
+
+  const storageScope = user?.uid ?? 'guest';
 
   function showToast(message: string) {
     setToastMessage(message);
     window.setTimeout(() => {
       setToastMessage((prev) => (prev === message ? null : prev));
-    }, 2600);
+    }, 2800);
   }
+
+  // Reactive midnight rollover so dates never go stale overnight
+  useEffect(() => {
+    const syncToday = () => {
+      const nextToday = toIsoDate(new Date());
+      if (nextToday !== prevTodayRef.current) {
+        const previousToday = prevTodayRef.current;
+        prevTodayRef.current = nextToday;
+        setTodayIso(nextToday);
+        setSelectedDate((current) => (current === previousToday ? nextToday : current));
+      }
+    };
+    const interval = window.setInterval(syncToday, 60_000);
+    window.addEventListener('focus', syncToday);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') syncToday();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('focus', syncToday);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
       setUser(firebaseUser);
       setAuthReady(true);
+      if (firebaseUser) {
+        const googleFirst = extractGoogleFirstName(firebaseUser);
+        if (googleFirst) {
+          setProfile((prev) =>
+            isPlaceholderName(prev.displayName)
+              ? { ...prev, userId: firebaseUser.uid, displayName: googleFirst }
+              : { ...prev, userId: firebaseUser.uid },
+          );
+        }
+      }
     });
     return unsubscribe;
   }, []);
+
+  // Load account-scoped local preferences/reports/past cycles whenever auth scope changes
+  useEffect(() => {
+    if (!authReady) return;
+    const bundle = loadScopedAccountBundle(storageScope);
+    setNutritionPrefs(bundle.nutritionPrefs);
+    setUserGoal(bundle.userGoal);
+    setReminders(bundle.reminders);
+    setPastCycles(bundle.pastCycles);
+    setReports(bundle.reports);
+  }, [authReady, storageScope]);
 
   useEffect(() => {
     return initTouchDragScroll();
@@ -258,21 +254,36 @@ function FemVerseWorkspace() {
     if (!authReady || !user) return;
     let cancelled = false;
 
-    async function hydrateUserData(uid: string, displayName: string) {
+    async function hydrateUserData(uid: string, googleFirstName: string | null) {
       setLoadingCloud(true);
       setAuthError('');
       try {
         let loadedProfile = await fetchUserProfile(uid);
+        const preferredName =
+          googleFirstName ||
+          (!isPlaceholderName(profile.displayName) ? profile.displayName : 'Friend');
+
         if (!loadedProfile) {
-          const fresh = { ...profile, userId: uid, displayName };
+          const fresh: UserProfile = {
+            ...profile,
+            userId: uid,
+            displayName: preferredName,
+          };
           await saveUserProfile(uid, fresh, false);
           loadedProfile = fresh;
+        } else if (googleFirstName && isPlaceholderName(loadedProfile.displayName)) {
+          // Migrate legacy placeholder 'Maya'/'Friend' profiles to the user's real Google name
+          const patched: UserProfile = { ...loadedProfile, displayName: googleFirstName };
+          await saveUserProfile(uid, patched, true);
+          loadedProfile = patched;
         }
+
         if (cancelled) return;
         setProfile(loadedProfile);
         setProfileExistsInDb(true);
         if (loadedProfile.trackingMode === 'pregnancy') {
           setUserGoal('track_pregnancy');
+          saveScopedGoal(uid, 'track_pregnancy');
         }
 
         const [logsMap, mealList, kicksList, chatList] = await Promise.all([
@@ -288,6 +299,13 @@ function FemVerseWorkspace() {
         setLunaMessages(chatList);
       } catch (err) {
         if (!cancelled) {
+          if (googleFirstName) {
+            setProfile((prev) =>
+              isPlaceholderName(prev.displayName)
+                ? { ...prev, userId: uid, displayName: googleFirstName }
+                : prev,
+            );
+          }
           setAuthError(
             err instanceof Error
               ? 'Unable to sync with cloud storage right now. Please try refreshing.'
@@ -299,8 +317,8 @@ function FemVerseWorkspace() {
       }
     }
 
-    const firstName = user.displayName?.split(' ')[0] || 'Member';
-    void hydrateUserData(user.uid, firstName);
+    const googleFirst = extractGoogleFirstName(user);
+    void hydrateUserData(user.uid, googleFirst);
 
     return () => {
       cancelled = true;
@@ -321,6 +339,20 @@ function FemVerseWorkspace() {
     }
   }
 
+  const googleFirstName = extractGoogleFirstName(user);
+  const resolvedDisplayName = !isPlaceholderName(profile.displayName)
+    ? profile.displayName.trim()
+    : googleFirstName || '';
+
+  const effectiveProfile = useMemo<UserProfile>(
+    () => ({
+      ...profile,
+      displayName: resolvedDisplayName || 'Friend',
+    }),
+    [profile, resolvedDisplayName],
+  );
+
+  // Selected-date metrics (used by Periods, Pregnancy, Nutrition, Aria context)
   const cyclePhase = useMemo(
     () =>
       getCyclePhaseForDate(
@@ -336,6 +368,37 @@ function FemVerseWorkspace() {
     () => getPregnancyStage(selectedDate, profile.dueDate, profile.lastPeriodStart),
     [selectedDate, profile.dueDate, profile.lastPeriodStart],
   );
+
+  // Always-today metrics for Home Dashboard so Home always matches todayDateLabel
+  const todayCyclePhase = useMemo(
+    () =>
+      getCyclePhaseForDate(
+        todayIso,
+        profile.lastPeriodStart,
+        profile.cycleLength,
+        profile.periodLength,
+      ),
+    [todayIso, profile.lastPeriodStart, profile.cycleLength, profile.periodLength],
+  );
+
+  const todayPregnancyStage = useMemo(
+    () => getPregnancyStage(todayIso, profile.dueDate, profile.lastPeriodStart),
+    [todayIso, profile.dueDate, profile.lastPeriodStart],
+  );
+
+  const todayNutrition = useMemo(() => {
+    return meals
+      .filter((m) => m.date === todayIso)
+      .reduce(
+        (acc, m) => ({
+          calories: acc.calories + m.calories,
+          ironMg: Math.round((acc.ironMg + m.ironMg) * 10) / 10,
+          folateMcg: acc.folateMcg + m.folateMcg,
+          magnesiumMg: acc.magnesiumMg + m.magnesiumMg,
+        }),
+        { calories: 0, ironMg: 0, folateMcg: 0, magnesiumMg: 0 },
+      );
+  }, [meals, todayIso]);
 
   const selectedLog = dailyLogs[selectedDate];
   const dayMeals = useMemo(
@@ -363,12 +426,12 @@ function FemVerseWorkspace() {
   }, [selectedDate]);
 
   const todayDateLabel = useMemo(() => {
-    return new Date().toLocaleDateString('en-US', {
+    return parseIsoDate(todayIso).toLocaleDateString('en-US', {
       weekday: 'long',
       month: 'short',
       day: 'numeric',
     });
-  }, []);
+  }, [todayIso]);
 
   const lunaContextSummary = useMemo(() => {
     const symptomLabels = (selectedLog?.symptoms ?? []).map(
@@ -382,7 +445,7 @@ function FemVerseWorkspace() {
     return [
       stageInfo,
       `Date: ${selectedDate}`,
-      `Logged Flow: ${selectedLog?.flow ?? 'none'}, Mood: ${selectedLog?.mood ?? 'none'}, Energy: ${selectedLog?.energy ?? 3}/5, Sleep: ${selectedLog?.sleepHours ?? 7.5}h`,
+      `Logged Flow: ${selectedLog?.flow ?? 'none'}, Mood: ${selectedLog?.mood ?? 'none'}, Energy: ${selectedLog?.energy ?? 3}/5, Sleep: ${selectedLog?.sleepHours ?? 0}h`,
       `Symptoms: ${symptomLabels.length > 0 ? symptomLabels.join(', ') : 'none logged'}`,
       `Today Nutrition: ${dayNutrition.calories}/${profile.calorieGoal} kcal, Iron ${dayNutrition.ironMg}/${profile.ironGoalMg} mg, Folate ${dayNutrition.folateMcg}/${profile.folateGoalMcg} mcg, Magnesium ${dayNutrition.magnesiumMg}/${profile.magnesiumGoalMg} mg, Water ${selectedLog?.waterMl ?? 0}/${profile.waterGoalMl} ml`,
       `Dietary Preference: ${profile.dietaryPreference}`,
@@ -428,14 +491,24 @@ function FemVerseWorkspace() {
   async function handleSignOut() {
     await signOutUser();
     setProfileExistsInDb(false);
-    setProfile(buildDefaultProfile('local_preview', 'Maya'));
-    setDailyLogs({});
-    setMeals(createInitialPreviewMeals(todayIso));
-    setKickSessions([]);
-    setLunaMessages([]);
+    const guestData = loadGuestHealthData();
+    const guestBundle = loadScopedAccountBundle('guest');
+    setProfile(guestData.profile);
+    setDailyLogs(guestData.dailyLogs);
+    setMeals(guestData.meals);
+    setKickSessions(guestData.kickSessions);
+    setLunaMessages(guestData.lunaMessages);
+    setNutritionPrefs(guestBundle.nutritionPrefs);
+    setUserGoal(guestBundle.userGoal);
+    setReminders(guestBundle.reminders);
+    setPastCycles(guestBundle.pastCycles);
+    setReports(guestBundle.reports);
+    setSelectedDate(todayIso);
+    showToast('Signed out');
   }
 
   async function handleDeleteAccountAndData() {
+    const scopeToClear = storageScope;
     if (user) {
       try {
         await deleteAllUserData(user.uid);
@@ -447,29 +520,21 @@ function FemVerseWorkspace() {
 
     try {
       window.localStorage.removeItem(ONBOARDING_STORAGE_KEY);
-      window.localStorage.removeItem(PAST_CYCLES_STORAGE_KEY);
-      window.localStorage.removeItem(REPORTS_STORAGE_KEY);
-      window.localStorage.removeItem(GOAL_STORAGE_KEY);
-      window.localStorage.removeItem(REMINDERS_STORAGE_KEY);
-      window.localStorage.removeItem(NUTRITION_PREFS_STORAGE_KEY);
     } catch {
       // ignore
     }
+    clearScopedAccountData(scopeToClear);
+    clearScopedAccountData('guest');
 
     setProfileExistsInDb(false);
-    setProfile(buildDefaultProfile('local_preview', 'Maya'));
+    setProfile(buildDefaultProfile('local_preview', 'Friend'));
     setNutritionPrefs(DEFAULT_NUTRITION_PREFS);
     setUserGoal('track_periods');
-    setReminders({
-      periodReminder: true,
-      ovulationAlert: true,
-      dailyCheckIn: false,
-      prenatalVitamin: true,
-    });
+    setReminders(DEFAULT_REMINDERS);
     setPastCycles([]);
     setReports([]);
     setDailyLogs({});
-    setMeals(createInitialPreviewMeals(todayIso));
+    setMeals([]);
     setKickSessions([]);
     setLunaMessages([]);
     setShowSettings(false);
@@ -483,16 +548,14 @@ function FemVerseWorkspace() {
     if (user) {
       await saveUserProfile(user.uid, updated, profileExistsInDb);
       setProfileExistsInDb(true);
+    } else {
+      saveGuestProfile(updated);
     }
   }
 
   function persistNutritionPrefs(next: NutritionPreferences) {
     setNutritionPrefs(next);
-    try {
-      window.localStorage.setItem(NUTRITION_PREFS_STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // ignore
-    }
+    saveScopedNutritionPrefs(storageScope, next);
   }
 
   async function handleUpdateNutritionPrefs(next: NutritionPreferences) {
@@ -505,7 +568,14 @@ function FemVerseWorkspace() {
   }
 
   function handleSelectProgram(program: NutritionProgram) {
-    persistNutritionPrefs({ ...nutritionPrefs, activeProgramId: program.id, nutritionEnabled: true });
+    const nextPrefs: NutritionPreferences = {
+      ...nutritionPrefs,
+      activeProgramId: program.id,
+      nutritionEnabled: true,
+    };
+    persistNutritionPrefs(nextPrefs);
+    const targets = calculateMacroTargets(nextPrefs);
+    void handleUpdateProfile({ calorieGoal: targets.calories });
   }
 
   async function handleChangeGoal(goal: UserGoal, dueDateIso?: string, lastCycleStart?: string) {
@@ -513,11 +583,7 @@ function FemVerseWorkspace() {
     if (!nutritionPrefs.healthEnabled) {
       persistNutritionPrefs({ ...nutritionPrefs, healthEnabled: true });
     }
-    try {
-      window.localStorage.setItem(GOAL_STORAGE_KEY, goal);
-    } catch {
-      // ignore
-    }
+    saveScopedGoal(storageScope, goal);
 
     const isPregnancy = goal === 'track_pregnancy';
     await handleUpdateProfile({
@@ -536,23 +602,50 @@ function FemVerseWorkspace() {
     }
   }
 
+  function openPregnancyDueDateSetup() {
+    setPregnancySetupError('');
+    setPregnancySetupBasis('dueDate');
+    const existingDue =
+      isValidIsoDate(profile.dueDate) && profile.trackingMode === 'pregnancy'
+        ? profile.dueDate
+        : addDays(todayIso, 140);
+    setPregnancySetupDate(existingDue);
+    setPregnancySetupOpen(true);
+  }
+
+  async function handleConfirmPregnancySetup() {
+    if (!isValidIsoDate(pregnancySetupDate)) {
+      setPregnancySetupError('Please choose a valid date first.');
+      return;
+    }
+    const computedDue =
+      pregnancySetupBasis === 'dueDate'
+        ? pregnancySetupDate
+        : addDays(pregnancySetupDate, 280);
+    const computedLmp =
+      pregnancySetupBasis === 'lmp' ? pregnancySetupDate : addDays(computedDue, -280);
+    setPregnancySetupOpen(false);
+    setPregnancySetupError('');
+    await handleChangeGoal('track_pregnancy', computedDue, computedLmp);
+    showToast('Pregnancy tracking activated');
+  }
+
   function handleUpdateReminders(next: ReminderPrefs) {
     setReminders(next);
-    try {
-      window.localStorage.setItem(REMINDERS_STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // ignore
-    }
+    saveScopedReminders(storageScope, next);
   }
 
   async function handleSaveDailyLog(entry: DailyLog) {
     setSavingLog(true);
     const existed = Boolean(dailyLogs[entry.date]);
     const normalized: DailyLog = { ...entry, userId: user?.uid ?? 'local_preview' };
-    setDailyLogs((prev) => ({ ...prev, [entry.date]: normalized }));
+    const nextLogs = { ...dailyLogs, [entry.date]: normalized };
+    setDailyLogs(nextLogs);
     try {
       if (user) {
         await saveDailyLog(user.uid, normalized, existed);
+      } else {
+        saveGuestDailyLogs(nextLogs);
       }
     } finally {
       setSavingLog(false);
@@ -570,8 +663,8 @@ function FemVerseWorkspace() {
       symptoms: existing?.symptoms ?? [],
       mood: existing?.mood ?? 'none',
       energy: existing?.energy ?? 3,
-      sleepHours: existing?.sleepHours ?? 7.5,
-      waterMl: existing?.waterMl ?? 1000,
+      sleepHours: existing?.sleepHours ?? 0,
+      waterMl: existing?.waterMl ?? 0,
       notes: existing?.notes ?? '',
     });
   }
@@ -587,8 +680,8 @@ function FemVerseWorkspace() {
       symptoms: existing?.symptoms ?? [],
       mood: existing?.mood ?? 'none',
       energy: existing?.energy ?? 3,
-      sleepHours: existing?.sleepHours ?? 7.5,
-      waterMl: existing?.waterMl ?? 1000,
+      sleepHours: existing?.sleepHours ?? 0,
+      waterMl: existing?.waterMl ?? 0,
       notes: existing?.notes ?? '',
     });
   }
@@ -596,11 +689,7 @@ function FemVerseWorkspace() {
   function handleAddPastCycle(record: PastCycleRecord) {
     setPastCycles((prev) => {
       const next = [record, ...prev].sort((a, b) => b.startDate.localeCompare(a.startDate));
-      try {
-        window.localStorage.setItem(PAST_CYCLES_STORAGE_KEY, JSON.stringify(next));
-      } catch {
-        // ignore
-      }
+      saveScopedPastCycles(storageScope, next);
       return next;
     });
   }
@@ -608,24 +697,27 @@ function FemVerseWorkspace() {
   function handleAddReport(record: MedicalReportRecord) {
     setReports((prev) => {
       const next = [record, ...prev].sort((a, b) => b.date.localeCompare(a.date));
-      try {
-        window.localStorage.setItem(REPORTS_STORAGE_KEY, JSON.stringify(next));
-      } catch {
-        // ignore
-      }
+      saveScopedReports(storageScope, next);
       return next;
     });
     showToast('Report saved');
   }
 
+  function handleUpdateReport(record: MedicalReportRecord) {
+    setReports((prev) => {
+      const next = prev
+        .map((item) => (item.id === record.id ? record : item))
+        .sort((a, b) => b.date.localeCompare(a.date));
+      saveScopedReports(storageScope, next);
+      return next;
+    });
+    showToast('Report updated');
+  }
+
   function handleDeleteReport(id: string) {
     setReports((prev) => {
       const next = prev.filter((r) => r.id !== id);
-      try {
-        window.localStorage.setItem(REPORTS_STORAGE_KEY, JSON.stringify(next));
-      } catch {
-        // ignore
-      }
+      saveScopedReports(storageScope, next);
       return next;
     });
   }
@@ -636,8 +728,9 @@ function FemVerseWorkspace() {
       .filter((m) => m.date === normalized.date)
       .reduce((sum, m) => sum + m.calories, 0);
     const nextDayCals = prevDayCals + normalized.calories;
+    const nextMeals = [normalized, ...meals];
 
-    setMeals((prev) => [normalized, ...prev]);
+    setMeals(nextMeals);
     if (
       normalized.date === todayIso &&
       prevDayCals <= profile.calorieGoal &&
@@ -650,28 +743,39 @@ function FemVerseWorkspace() {
     }
     if (user) {
       await createMealEntry(user.uid, normalized);
+    } else {
+      saveGuestMeals(nextMeals);
     }
   }
 
   async function handleDeleteMeal(id: string) {
-    setMeals((prev) => prev.filter((m) => m.id !== id));
+    const nextMeals = meals.filter((m) => m.id !== id);
+    setMeals(nextMeals);
     if (user) {
       await removeMealEntry(user.uid, id);
+    } else {
+      saveGuestMeals(nextMeals);
     }
   }
 
   async function handleAddKickSession(session: KickSession) {
     const normalized: KickSession = { ...session, userId: user?.uid ?? 'local_preview' };
-    setKickSessions((prev) => [normalized, ...prev]);
+    const nextSessions = [normalized, ...kickSessions];
+    setKickSessions(nextSessions);
     if (user) {
       await createKickSession(user.uid, normalized);
+    } else {
+      saveGuestKickSessions(nextSessions);
     }
   }
 
   async function handleDeleteKickSession(id: string) {
-    setKickSessions((prev) => prev.filter((k) => k.id !== id));
+    const nextSessions = kickSessions.filter((k) => k.id !== id);
+    setKickSessions(nextSessions);
     if (user) {
       await removeKickSession(user.uid, id);
+    } else {
+      saveGuestKickSessions(nextSessions);
     }
   }
 
@@ -679,10 +783,13 @@ function FemVerseWorkspace() {
     const uid = user?.uid ?? 'local_preview';
     const u = { ...userMsg, userId: uid };
     const a = { ...assistantMsg, userId: uid };
-    setLunaMessages((prev) => [...prev, u, a]);
+    const nextMessages = [...lunaMessages, u, a];
+    setLunaMessages(nextMessages);
     if (user) {
       await createLunaMessage(user.uid, u);
       await createLunaMessage(user.uid, a);
+    } else {
+      saveGuestLunaMessages(nextMessages);
     }
   }
 
@@ -704,9 +811,9 @@ function FemVerseWorkspace() {
           nutritionEnabled: true,
         };
     persistNutritionPrefs(nextNutritionPrefs);
+    saveScopedGoal(storageScope, mappedGoal);
 
     try {
-      window.localStorage.setItem(GOAL_STORAGE_KEY, mappedGoal);
       window.localStorage.setItem(ONBOARDING_STORAGE_KEY, 'true');
     } catch {
       // ignore
@@ -721,7 +828,9 @@ function FemVerseWorkspace() {
       });
     }
 
+    const enteredName = result.displayName?.trim();
     void handleUpdateProfile({
+      ...(enteredName ? { displayName: enteredName } : {}),
       trackingMode: result.trackingMode,
       lastPeriodStart: result.lastPeriodStart,
       dueDate:
@@ -756,6 +865,120 @@ function FemVerseWorkspace() {
     }
     setShowOnboarding(false);
   }
+
+  // Handle Escape key & Android Capacitor hardware Back button cleanly
+  useEffect(() => {
+    const closeTopLayer = (): boolean => {
+      if (calorieExceededModal.open) {
+        setCalorieExceededModal({ open: false, exceededBy: 0 });
+        return true;
+      }
+      if (pregnancySetupOpen) {
+        setPregnancySetupOpen(false);
+        return true;
+      }
+      if (showCompanionTip) {
+        setShowCompanionTip(false);
+        return true;
+      }
+      if (showFemCuraPlus) {
+        setShowFemCuraPlus(false);
+        return true;
+      }
+      if (showRemindersSheet) {
+        setShowRemindersSheet(false);
+        return true;
+      }
+      if (calendarSheetState.open) {
+        setCalendarSheetState((s) => ({ ...s, open: false }));
+        return true;
+      }
+      if (showCycleDetail) {
+        setShowCycleDetail(false);
+        return true;
+      }
+      if (growthExplorerWeek !== null) {
+        setGrowthExplorerWeek(null);
+        return true;
+      }
+      if (showReports) {
+        setShowReports(false);
+        return true;
+      }
+      if (showSettings) {
+        setShowSettings(false);
+        return true;
+      }
+      if (activeTab === 'insights' && selectedArticleId) {
+        setSelectedArticleId(null);
+        return true;
+      }
+      if (activeTab !== 'home') {
+        setActiveTab('home');
+        return true;
+      }
+      return false;
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        closeTopLayer();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+
+    // Capacitor Android hardware Back button support (if running inside Capacitor)
+    const capApp = (
+      window as unknown as {
+        Capacitor?: {
+          Plugins?: {
+            App?: {
+              addListener?: (
+                event: string,
+                cb: () => void,
+              ) => Promise<{ remove: () => void }> | { remove: () => void };
+              exitApp?: () => void;
+            };
+          };
+        };
+      }
+    ).Capacitor?.Plugins?.App;
+
+    let capRemove: (() => void) | null = null;
+    if (capApp?.addListener) {
+      const maybePromise = capApp.addListener('backButton', () => {
+        const handled = closeTopLayer();
+        if (!handled) {
+          capApp.exitApp?.();
+        }
+      });
+      if (maybePromise && typeof (maybePromise as Promise<{ remove: () => void }>).then === 'function') {
+        void (maybePromise as Promise<{ remove: () => void }>).then((handle) => {
+          capRemove = handle.remove;
+        });
+      } else if (maybePromise && 'remove' in maybePromise) {
+        capRemove = maybePromise.remove;
+      }
+    }
+
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      capRemove?.();
+    };
+  }, [
+    calorieExceededModal.open,
+    pregnancySetupOpen,
+    showCompanionTip,
+    showFemCuraPlus,
+    showRemindersSheet,
+    calendarSheetState.open,
+    showCycleDetail,
+    growthExplorerWeek,
+    showReports,
+    showSettings,
+    activeTab,
+    selectedArticleId,
+  ]);
 
   if (showOnboarding) {
     return (
@@ -939,7 +1162,7 @@ function FemVerseWorkspace() {
                   <FemVerseLogo size={34} className="lg:hidden shrink-0" />
                   <div className="min-w-0">
                     <div className="font-display text-xl sm:text-2xl text-[var(--fc-text)] tracking-tight leading-tight truncate">
-                      Hello, {profile.displayName}
+                      {resolvedDisplayName ? `Hello, ${resolvedDisplayName}` : 'Hello there'}
                     </div>
                     <p className="text-xs text-[var(--fc-text-secondary)] truncate">
                       {todayDateLabel}
@@ -1005,23 +1228,24 @@ function FemVerseWorkspace() {
         <main
           className={`flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 ${
             activeTab === 'chat'
-              ? 'pt-[calc(12px+var(--fc-safe-top))] pb-[calc(96px+var(--fc-safe-bottom))] lg:pt-3 lg:pb-6'
+              ? 'pt-[calc(8px+var(--fc-safe-top))] pb-0 lg:pt-3 lg:pb-4 flex flex-col'
               : 'pt-4 pb-[calc(112px+var(--fc-safe-bottom))] lg:pb-12'
           }`}
         >
           {activeTab === 'home' && (
             <HomeDashboardView
-              profile={profile}
+              profile={effectiveProfile}
               nutritionPrefs={nutritionPrefs}
-              cyclePhase={cyclePhase}
-              pregnancyStage={pregnancyStage}
-              dayNutrition={dayNutrition}
+              cyclePhase={todayCyclePhase}
+              pregnancyStage={todayPregnancyStage}
+              dayNutrition={todayNutrition}
               onOpenPeriods={(openCheckIn) => {
+                setSelectedDate(todayIso);
                 setOpenCheckInOnPeriods(Boolean(openCheckIn));
                 navigateTo('periods');
               }}
               onOpenCalendarEditor={() =>
-                setCalendarSheetState({ open: true, focusDate: selectedDate, editMode: true })
+                setCalendarSheetState({ open: true, focusDate: todayIso, editMode: true })
               }
               onOpenGrowthExplorer={(week) => setGrowthExplorerWeek(week)}
               onOpenNutrition={() => navigateTo('nutrition')}
@@ -1031,8 +1255,12 @@ function FemVerseWorkspace() {
               }}
               onOpenPregnancy={() => navigateTo('pregnancy')}
               onUnlockHealthGoal={(goal) => {
-                void handleChangeGoal(goal);
-                showToast('Health tracking unlocked!');
+                if (goal === 'track_pregnancy') {
+                  openPregnancyDueDateSetup();
+                } else {
+                  void handleChangeGoal(goal);
+                  showToast('Health tracking unlocked!');
+                }
               }}
             />
           )}
@@ -1042,7 +1270,7 @@ function FemVerseWorkspace() {
               selectedDate={selectedDate}
               todayIso={todayIso}
               initialOpenCheckIn={openCheckInOnPeriods}
-              profile={profile}
+              profile={effectiveProfile}
               cyclePhase={cyclePhase}
               pregnancyStage={pregnancyStage}
               selectedLog={selectedLog}
@@ -1053,6 +1281,7 @@ function FemVerseWorkspace() {
               onSaveDailyLog={handleSaveDailyLog}
               onMarkPeriodStart={handleMarkPeriodStart}
               onUpdateProfile={handleUpdateProfile}
+              onRequestPregnancyMode={openPregnancyDueDateSetup}
               onAddPastCycle={handleAddPastCycle}
               onOpenNutrition={() => navigateTo('nutrition')}
               onOpenLuna={() => navigateTo('chat')}
@@ -1075,7 +1304,7 @@ function FemVerseWorkspace() {
             <PregnancyView
               selectedDate={selectedDate}
               todayIso={todayIso}
-              profile={profile}
+              profile={effectiveProfile}
               selectedLog={selectedLog}
               savingLog={savingLog}
               kickSessions={kickSessions}
@@ -1106,12 +1335,14 @@ function FemVerseWorkspace() {
             <NutritionView
               selectedDate={selectedDate}
               todayIso={todayIso}
-              profile={profile}
+              profile={effectiveProfile}
               nutritionPrefs={nutritionPrefs}
               cyclePhase={cyclePhase}
               pregnancy={pregnancyStage}
               loggedSymptoms={selectedLog?.symptoms ?? []}
               meals={meals}
+              initialScreen={nutritionInitialScreen}
+              onConsumeInitialScreen={() => setNutritionInitialScreen(null)}
               onSelectDate={setSelectedDate}
               onAddMeal={handleAddMeal}
               onDeleteMeal={handleDeleteMeal}
@@ -1123,16 +1354,15 @@ function FemVerseWorkspace() {
                 }
                 navigateTo('periods');
               }}
-              onOpenPregnancyPromo={() => {
-                void handleChangeGoal('track_pregnancy');
-              }}
+              onOpenPregnancyPromo={openPregnancyDueDateSetup}
               onNotify={showToast}
             />
           )}
 
           {activeTab === 'chat' && (
             <LunaAssistantView
-              profile={profile}
+              profile={effectiveProfile}
+              displayName={resolvedDisplayName}
               cyclePhase={cyclePhase}
               pregnancy={pregnancyStage}
               contextSummary={lunaContextSummary}
@@ -1158,7 +1388,7 @@ function FemVerseWorkspace() {
         </main>
       </div>
 
-      {/* Floating Aria Companion Orb */}
+      {/* Floating Aria Companion Orb (Desktop only — mobile already has Chat AI in bottom pill bar) */}
       {(activeTab === 'home' || activeTab === 'periods' || activeTab === 'pregnancy') && (
         <button
           type="button"
@@ -1167,7 +1397,7 @@ function FemVerseWorkspace() {
             navigateTo('chat');
           }}
           aria-label="Talk to Aria AI Companion"
-          className="fixed bottom-[calc(86px+var(--fc-safe-bottom))] lg:bottom-8 right-4 lg:right-8 z-30 w-13 h-13 rounded-full fc-aria-orb p-0.5 shadow-lg hover:scale-105 active:scale-95 transition-transform cursor-pointer ring-4 ring-[#8357E8]/20 overflow-hidden"
+          className="hidden lg:flex fixed bottom-8 right-8 z-30 w-13 h-13 rounded-full fc-aria-orb p-0.5 shadow-lg hover:scale-105 active:scale-95 transition-transform cursor-pointer ring-4 ring-[#8357E8]/20 overflow-hidden"
         >
           <img
             src={FEMCURA_MEDIA.ariaPortrait}
@@ -1184,7 +1414,7 @@ function FemVerseWorkspace() {
           loadingCloud={loadingCloud}
           signingIn={signingIn}
           authError={authError}
-          profile={profile}
+          profile={effectiveProfile}
           nutritionPrefs={nutritionPrefs}
           userGoal={userGoal}
           todayIso={todayIso}
@@ -1216,6 +1446,7 @@ function FemVerseWorkspace() {
           reports={reports}
           defaultDate={todayIso}
           onAddReport={handleAddReport}
+          onUpdateReport={handleUpdateReport}
           onDeleteReport={handleDeleteReport}
           onClose={() => setShowReports(false)}
         />
@@ -1267,8 +1498,14 @@ function FemVerseWorkspace() {
 
       {/* Upcoming Cycle / Pregnancy Alerts Sheet */}
       {showRemindersSheet && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center">
-          <div className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-[var(--fc-surface)] border-t sm:border border-[var(--fc-border)] p-5 sm:p-6 space-y-4 shadow-2xl">
+        <div
+          onClick={() => setShowRemindersSheet(false)}
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-[var(--fc-surface)] border-t sm:border border-[var(--fc-border)] p-5 pb-[calc(24px+var(--fc-safe-bottom))] sm:p-6 space-y-4 shadow-2xl"
+          >
             <div className="flex items-center justify-between">
               <h2 className="font-display text-xl text-[var(--fc-text)]">
                 {isPregnancyMode ? 'Pregnancy Highlights' : 'Upcoming Cycle Alerts'}
@@ -1289,14 +1526,14 @@ function FemVerseWorkspace() {
                   <div className="rounded-2xl bg-[var(--fc-surface-muted)] border border-[var(--fc-border)] p-3.5">
                     <div className="text-xs font-semibold text-[#C44B8F]">Current Stage</div>
                     <div className="text-sm font-medium text-[var(--fc-text)] mt-0.5">
-                      Trimester {pregnancyStage.trimester} · Week {pregnancyStage.gestationalWeek}, Day{' '}
-                      {pregnancyStage.gestationalDay}
+                      Trimester {todayPregnancyStage.trimester} · Week {todayPregnancyStage.gestationalWeek}, Day{' '}
+                      {todayPregnancyStage.gestationalDay}
                     </div>
                   </div>
                   <div className="rounded-2xl bg-[var(--fc-surface-muted)] border border-[var(--fc-border)] p-3.5">
                     <div className="text-xs font-semibold text-[#2EAB66]">Prenatal Nutrition</div>
                     <div className="text-xs text-[var(--fc-text-secondary)] mt-0.5 leading-relaxed">
-                      {pregnancyStage.nutritionFocus}
+                      {todayPregnancyStage.nutritionFocus}
                     </div>
                   </div>
                 </>
@@ -1305,19 +1542,19 @@ function FemVerseWorkspace() {
                   <div className="rounded-2xl bg-[var(--fc-surface-muted)] border border-[var(--fc-border)] p-3.5">
                     <div className="text-xs font-semibold text-[#8357E8]">Current Phase</div>
                     <div className="text-sm font-medium text-[var(--fc-text)] mt-0.5">
-                      {cyclePhase.name} · Cycle Day {cyclePhase.dayInCycle} of {profile.cycleLength}
+                      {todayCyclePhase.name} · Cycle Day {todayCyclePhase.dayInCycle} of {profile.cycleLength}
                     </div>
                   </div>
                   <div className="rounded-2xl bg-[var(--fc-surface-muted)] border border-[var(--fc-border)] p-3.5">
                     <div className="text-xs font-semibold text-[#2BB3A3]">Fertility Forecast</div>
                     <div className="text-sm font-medium text-[var(--fc-text)] mt-0.5">
-                      {cyclePhase.pregnancyChanceText}
+                      {todayCyclePhase.pregnancyChanceText}
                     </div>
                   </div>
                   <div className="rounded-2xl bg-[var(--fc-surface-muted)] border border-[var(--fc-border)] p-3.5">
                     <div className="text-xs font-semibold text-[#EA5C36]">Daily Nutrition Focus</div>
                     <div className="text-xs text-[var(--fc-text-secondary)] mt-0.5 leading-relaxed">
-                      {cyclePhase.nutritionFocus}
+                      {todayCyclePhase.nutritionFocus}
                     </div>
                   </div>
                 </>
@@ -1327,10 +1564,113 @@ function FemVerseWorkspace() {
         </div>
       )}
 
-      {/* Optional Dismissible FemCura+ Preview Sheet (Matching Designer Paywall) */}
+      {/* Pregnancy Due-Date Setup Sheet (triggered from Periods/Nutrition/Home shortcuts) */}
+      {pregnancySetupOpen && (
+        <div
+          onClick={() => setPregnancySetupOpen(false)}
+          className="fixed inset-0 z-[62] bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-[var(--fc-surface)] border-t sm:border border-[var(--fc-border)] p-5 pb-[calc(24px+var(--fc-safe-bottom))] sm:p-6 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="font-display text-xl text-[var(--fc-text)]">
+                  Set Up Pregnancy Tracking
+                </h2>
+                <p className="text-xs text-[var(--fc-text-secondary)] mt-0.5">
+                  Personalize your week-by-week timeline and prenatal targets.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPregnancySetupOpen(false)}
+                aria-label="Close pregnancy setup"
+                className="w-9 h-9 rounded-full bg-[var(--fc-surface-muted)] text-[var(--fc-text-secondary)] hover:text-[var(--fc-text)] flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setPregnancySetupBasis('dueDate');
+                  setPregnancySetupDate(addDays(todayIso, 140));
+                  setPregnancySetupError('');
+                }}
+                className={`min-h-[42px] rounded-2xl text-xs font-semibold border cursor-pointer transition-colors ${
+                  pregnancySetupBasis === 'dueDate'
+                    ? 'fc-gradient text-white border-transparent'
+                    : 'bg-[var(--fc-surface-muted)] border-[var(--fc-border)] text-[var(--fc-text)]'
+                }`}
+              >
+                Expected Due Date
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPregnancySetupBasis('lmp');
+                  setPregnancySetupDate(profile.lastPeriodStart || addDays(todayIso, -56));
+                  setPregnancySetupError('');
+                }}
+                className={`min-h-[42px] rounded-2xl text-xs font-semibold border cursor-pointer transition-colors ${
+                  pregnancySetupBasis === 'lmp'
+                    ? 'fc-gradient text-white border-transparent'
+                    : 'bg-[var(--fc-surface-muted)] border-[var(--fc-border)] text-[var(--fc-text)]'
+                }`}
+              >
+                Last Period Start
+              </button>
+            </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="pregnancy-setup-date"
+                className="block text-xs font-semibold text-[var(--fc-text)]"
+              >
+                {pregnancySetupBasis === 'dueDate'
+                  ? 'Estimated due date'
+                  : 'First day of last menstrual period'}
+              </label>
+              <input
+                id="pregnancy-setup-date"
+                type="date"
+                value={pregnancySetupDate}
+                onChange={(e) => {
+                  setPregnancySetupDate(e.target.value);
+                  setPregnancySetupError('');
+                }}
+                className="w-full min-h-[48px] px-4 rounded-2xl bg-[var(--fc-surface-muted)] border border-[var(--fc-border)] text-sm text-[var(--fc-text)]"
+              />
+              {pregnancySetupError && (
+                <p className="text-xs text-[#E63946]">{pregnancySetupError}</p>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void handleConfirmPregnancySetup()}
+              className="w-full min-h-[48px] fc-btn-primary text-sm cursor-pointer"
+            >
+              Start Pregnancy Tracking
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Optional Dismissible FemCura+ Preview Sheet */}
       {showFemCuraPlus && (
-        <div className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="w-full sm:max-w-md max-h-[90dvh] overflow-y-auto rounded-t-[28px] sm:rounded-[28px] bg-[var(--fc-surface)] border-t sm:border border-[var(--fc-border)] shadow-2xl">
+        <div
+          onClick={() => setShowFemCuraPlus(false)}
+          className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-md max-h-[90dvh] overflow-y-auto rounded-t-[28px] sm:rounded-[28px] bg-[var(--fc-surface)] border-t sm:border border-[var(--fc-border)] shadow-2xl"
+          >
             <div className="fc-gradient p-6 text-white relative overflow-hidden">
               <button
                 type="button"
@@ -1350,17 +1690,17 @@ function FemVerseWorkspace() {
                 </div>
               </div>
               <p className="text-xs text-white/90 mt-3 leading-relaxed">
-                All core features are unlocked in your workspace today—preview upcoming FemCura+ membership tiers below.
+                All FemCura+ features are already unlocked for you right now—preview upcoming membership options below.
               </p>
             </div>
 
-            <div className="p-5 space-y-4">
+            <div className="p-5 pb-[calc(24px+var(--fc-safe-bottom))] sm:pb-6 space-y-4">
               <ul className="space-y-2">
                 {[
                   'Unlimited Aria AI health companion & voice mode',
                   'Photo meal nutrition scanner & micronutrient goals',
                   'Full 42-week pregnancy tracker & cycle analysis',
-                  'Private encrypted cloud sync across devices',
+                  'Private cloud sync across devices with Google',
                 ].map((perk) => (
                   <li key={perk} className="flex items-center gap-2.5 text-xs text-[var(--fc-text)]">
                     <span className="w-5 h-5 rounded-full bg-[#2EAB66]/15 text-[#2EAB66] flex items-center justify-center shrink-0">
@@ -1377,20 +1717,20 @@ function FemVerseWorkspace() {
                     {
                       id: 'yearly' as const,
                       title: 'Yearly Plan',
-                      price: 'Rs458.33/mo',
-                      sub: 'Billed Rs5,500/year',
+                      price: '₹458/mo',
+                      sub: 'Billed ₹5,500/year',
                       badge: 'Best Value',
                     },
                     {
                       id: 'six_month' as const,
                       title: '6 Months',
-                      price: 'Rs650/mo',
-                      sub: 'Billed Rs3,900 every 6 months',
+                      price: '₹650/mo',
+                      sub: 'Billed ₹3,900 every 6 months',
                     },
                     {
                       id: 'monthly' as const,
                       title: 'Monthly',
-                      price: 'Rs1,400/mo',
+                      price: '₹1,400/mo',
                       sub: 'Flexible monthly access',
                     },
                   ]
@@ -1457,8 +1797,14 @@ function FemVerseWorkspace() {
 
       {/* AI Companion Coachmark Overlay */}
       {showCompanionTip && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-end justify-end p-5 sm:p-10">
-          <div className="max-w-sm w-full fc-card p-5 space-y-4 mb-24 lg:mb-16">
+        <div
+          onClick={() => setShowCompanionTip(false)}
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-end justify-end p-5 sm:p-10"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="max-w-sm w-full fc-card p-5 space-y-4 mb-24 lg:mb-16"
+          >
             <div className="flex items-center gap-3">
               <img
                 src={FEMCURA_MEDIA.ariaPortrait}
@@ -1502,18 +1848,24 @@ function FemVerseWorkspace() {
 
       {/* Calorie Exceeded Modal Alert */}
       {calorieExceededModal.open && (
-        <div className="fixed inset-0 z-[65] bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-4">
-          <div className="w-full max-w-sm rounded-3xl bg-[var(--fc-surface)] border border-[#E63946]/35 p-6 text-center space-y-4 shadow-2xl">
+        <div
+          onClick={() => setCalorieExceededModal({ open: false, exceededBy: 0 })}
+          className="fixed inset-0 z-[65] bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-4 pb-[calc(16px+var(--fc-safe-bottom))]"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-3xl bg-[var(--fc-surface)] border border-[#E63946]/35 p-6 text-center space-y-4 shadow-2xl"
+          >
             <div className="w-14 h-14 rounded-full bg-[#E63946]/12 border border-[#E63946]/30 text-[#E63946] flex items-center justify-center mx-auto">
               <AlertTriangle className="w-7 h-7" />
             </div>
             <div className="space-y-1.5">
               <h2 className="font-display text-xl text-[var(--fc-text)]">
-                Today’s targeted Calorie limit Exceeded
+                Daily Calorie Target Exceeded
               </h2>
               <p className="text-xs sm:text-sm text-[var(--fc-text-secondary)] leading-relaxed">
-                You are <strong className="font-mono text-[#E63946]">{calorieExceededModal.exceededBy} cal</strong> over your daily target of{' '}
-                <strong className="font-mono text-[var(--fc-text)]">{profile.calorieGoal} cal</strong>. Consider lighter, fiber-rich choices for the rest of today.
+                You are <strong className="font-mono text-[#E63946]">{calorieExceededModal.exceededBy} kcal</strong> over your daily target of{' '}
+                <strong className="font-mono text-[var(--fc-text)]">{profile.calorieGoal} kcal</strong>. Consider lighter, fiber-rich choices for the rest of today.
               </p>
             </div>
             <div className="flex flex-col gap-2.5 pt-1">
@@ -1521,6 +1873,7 @@ function FemVerseWorkspace() {
                 type="button"
                 onClick={() => {
                   setCalorieExceededModal({ open: false, exceededBy: 0 });
+                  setNutritionInitialScreen('report');
                   navigateTo('nutrition');
                 }}
                 className="w-full min-h-[48px] fc-btn-primary text-sm cursor-pointer"
@@ -1529,7 +1882,11 @@ function FemVerseWorkspace() {
               </button>
               <button
                 type="button"
-                onClick={() => setCalorieExceededModal({ open: false, exceededBy: 0 })}
+                onClick={() => {
+                  setCalorieExceededModal({ open: false, exceededBy: 0 });
+                  setNutritionInitialScreen('logged');
+                  navigateTo('nutrition');
+                }}
                 className="w-full min-h-[44px] fc-btn-secondary text-sm cursor-pointer"
               >
                 Update Meal
@@ -1543,49 +1900,55 @@ function FemVerseWorkspace() {
       {toastMessage && (
         <div
           role="status"
-          className="fixed bottom-24 lg:bottom-8 left-1/2 -translate-x-1/2 z-[70] px-4 py-2.5 rounded-full bg-[var(--fc-surface)] border border-[var(--fc-border)] shadow-xl inline-flex items-center gap-2.5 text-xs sm:text-sm font-semibold text-[var(--fc-text)] whitespace-nowrap"
+          className={`fixed left-1/2 -translate-x-1/2 z-[75] max-w-[calc(100vw-24px)] px-4 py-2.5 rounded-2xl sm:rounded-full bg-[var(--fc-surface)] border border-[var(--fc-border)] shadow-xl inline-flex items-center gap-2.5 text-xs sm:text-sm font-semibold text-[var(--fc-text)] text-center leading-snug ${
+            activeTab === 'chat'
+              ? 'top-[calc(14px+var(--fc-safe-top))]'
+              : 'bottom-[calc(86px+var(--fc-safe-bottom))] lg:bottom-8'
+          }`}
         >
-          <FemVerseLogo size={20} />
-          <span>{toastMessage}</span>
+          <FemVerseLogo size={20} className="shrink-0" />
+          <span className="break-words">{toastMessage}</span>
         </div>
       )}
 
-      {/* Designer FloatingPillTabBar (Matching Charts.kt) */}
-      <nav
-        aria-label="Mobile navigation"
-        className="lg:hidden fixed bottom-[calc(12px+var(--fc-safe-bottom))] left-3 right-3 z-40 pointer-events-none flex justify-center"
-      >
-        <div
-          className="pointer-events-auto w-full max-w-md rounded-full bg-[var(--fc-surface)]/95 backdrop-blur-md border border-[var(--fc-border)] p-1.5 flex items-center justify-between gap-1"
-          style={{ boxShadow: 'var(--fc-shadow-elevated)' }}
+      {/* Designer FloatingPillTabBar (hidden on mobile Chat tab so keyboard & composer get full screen) */}
+      {activeTab !== 'chat' && (
+        <nav
+          aria-label="Mobile navigation"
+          className="lg:hidden fixed bottom-[calc(12px+var(--fc-safe-bottom))] left-3 right-3 z-40 pointer-events-none flex justify-center"
         >
-          {mobileBottomItems.map((item) => {
-            const Icon = item.icon;
-            const active = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => navigateTo(item.id)}
-                aria-label={item.label}
-                aria-current={active ? 'page' : undefined}
-                className={`min-h-[46px] rounded-full flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                  active
-                    ? 'fc-gradient text-white px-4 flex-[1.5] shadow-sm'
-                    : 'text-[var(--fc-text-secondary)] hover:text-[var(--fc-text)] hover:bg-[var(--fc-surface-muted)] flex-1 px-2'
-                }`}
-              >
-                <Icon className="w-[19px] h-[19px] shrink-0" />
-                {active && (
-                  <span className="text-xs font-bold tracking-tight truncate">
-                    {item.label}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-      </nav>
+          <div
+            className="pointer-events-auto w-full max-w-md rounded-full bg-[var(--fc-surface)]/95 backdrop-blur-md border border-[var(--fc-border)] p-1.5 flex items-center justify-between gap-1"
+            style={{ boxShadow: 'var(--fc-shadow-elevated)' }}
+          >
+            {mobileBottomItems.map((item) => {
+              const Icon = item.icon;
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => navigateTo(item.id)}
+                  aria-label={item.label}
+                  aria-current={active ? 'page' : undefined}
+                  className={`min-h-[46px] rounded-full flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                    active
+                      ? 'fc-gradient text-white px-4 flex-[1.5] shadow-sm'
+                      : 'text-[var(--fc-text-secondary)] hover:text-[var(--fc-text)] hover:bg-[var(--fc-surface-muted)] flex-1 px-2'
+                  }`}
+                >
+                  <Icon className="w-[19px] h-[19px] shrink-0" />
+                  {active && (
+                    <span className="text-xs font-bold tracking-tight truncate">
+                      {item.label}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+      )}
     </div>
   );
 }

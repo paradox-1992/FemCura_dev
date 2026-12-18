@@ -56,7 +56,7 @@ export async function fetchUserProfile(uid: string): Promise<UserProfile | null>
     const d = snap.data();
     return {
       userId: String(d.userId || uid),
-      displayName: String(d.displayName || 'Maya').slice(0, 100),
+      displayName: String(d.displayName || 'Friend').slice(0, 100),
       trackingMode: d.trackingMode === 'pregnancy' ? 'pregnancy' : 'cycle',
       lastPeriodStart: sanitizeIsoDate(String(d.lastPeriodStart || '')),
       cycleLength: clampNumber(Number(d.cycleLength ?? 28), 20, 45, true),
@@ -83,7 +83,7 @@ export async function saveUserProfile(
   const ref = doc(db, 'users', uid);
 
   const coreFields = {
-    displayName: (profile.displayName || 'Maya').trim().slice(0, 100),
+    displayName: (profile.displayName || 'Friend').trim().slice(0, 100),
     trackingMode: profile.trackingMode === 'pregnancy' ? 'pregnancy' : 'cycle',
     lastPeriodStart: sanitizeIsoDate(profile.lastPeriodStart),
     cycleLength: clampNumber(profile.cycleLength, 20, 45, true),

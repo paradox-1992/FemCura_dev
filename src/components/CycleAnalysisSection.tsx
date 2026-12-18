@@ -1,6 +1,11 @@
 import { useMemo, useState } from 'react';
 import { ArrowLeft, ArrowUpRight, Plus, X } from 'lucide-react';
-import { addDays, parseIsoDate } from '../lib/cycleMath';
+import {
+  addDays,
+  getCycleVariationInfo,
+  isValidIsoDate,
+  parseIsoDate,
+} from '../lib/cycleMath';
 import type { PastCycleRecord, UserProfile } from '../types';
 
 interface CycleDotRowProps {
@@ -66,10 +71,6 @@ export function CycleLegendRow() {
       <span className="inline-flex items-center gap-1.5">
         <span className="w-2 h-2 rounded-full bg-[#8357E8]" />
         Luteal
-      </span>
-      <span className="inline-flex items-center gap-1.5">
-        <span className="w-2 h-2 rounded-full bg-[#C4B5FD]" />
-        Late
       </span>
     </div>
   );
@@ -201,9 +202,8 @@ export function CycleDetailOverlay({
   }, [profile.periodLength, pastCycles]);
 
   const variationLabel = useMemo(() => {
-    const all = [profile.cycleLength, ...pastCycles.map((c) => c.cycleLength)];
-    const spread = Math.max(...all) - Math.min(...all);
-    if (avgCycleLength >= 24 && avgCycleLength <= 34 && spread <= 6) return 'Regular';
+    const info = getCycleVariationInfo(profile.cycleLength, pastCycles);
+    if (avgCycleLength >= 24 && avgCycleLength <= 35 && info.isNormal) return 'Regular';
     return 'Variable';
   }, [avgCycleLength, profile.cycleLength, pastCycles]);
 
@@ -373,10 +373,17 @@ function LogPreviousCycleModal({
   const [startDate, setStartDate] = useState(defaultStart);
   const [periodLength, setPeriodLength] = useState(defaultPeriodLength);
   const [cycleLength, setCycleLength] = useState(defaultCycleLength);
+  const [dateError, setDateError] = useState('');
 
   return (
-    <div className="fixed inset-0 z-[60] bg-black/65 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
-      <div className="w-full sm:max-w-md rounded-t-[28px] sm:rounded-[28px] fc-card p-5 sm:p-6 space-y-5 shadow-2xl">
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-[60] bg-black/65 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full sm:max-w-md rounded-t-[28px] sm:rounded-[28px] fc-card p-5 pb-[calc(24px+var(--fc-safe-bottom))] sm:p-6 space-y-5 shadow-2xl"
+      >
         <div className="flex items-center justify-between">
           <h3 className="font-display text-xl font-medium text-[var(--fc-text)]">
             Log Previous Cycle
@@ -403,9 +410,13 @@ function LogPreviousCycleModal({
               id="prev-cycle-start"
               type="date"
               value={startDate}
-              onChange={(e) => setStartDate(e.target.value)}
+              onChange={(e) => {
+                setStartDate(e.target.value);
+                setDateError('');
+              }}
               className="w-full min-h-[46px] px-3.5 rounded-xl bg-[var(--fc-surface-muted)] border border-[var(--fc-border)] text-sm text-[var(--fc-text)] focus:outline-none focus:border-[#8357E8]"
             />
+            {dateError && <p className="text-xs text-[#E63946]">{dateError}</p>}
           </div>
 
           <div className="grid grid-cols-2 gap-3">
@@ -453,14 +464,18 @@ function LogPreviousCycleModal({
 
         <button
           type="button"
-          onClick={() =>
+          onClick={() => {
+            if (!isValidIsoDate(startDate)) {
+              setDateError('Please choose a valid start date.');
+              return;
+            }
             onSave({
               id: `cycle_${Date.now()}`,
               startDate,
               periodLength,
               cycleLength,
-            })
-          }
+            });
+          }}
           className="fc-btn-primary w-full min-h-[48px] text-sm font-semibold cursor-pointer"
         >
           Save Previous Cycle

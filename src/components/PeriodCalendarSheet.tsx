@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Check, Droplet, Pencil, Sparkles, X } from 'lucide-react';
 import {
   getCyclePhaseForDate,
+  getLatePeriodInfo,
   parseIsoDate,
   SYMPTOM_OPTIONS,
   toIsoDate,
@@ -72,6 +73,17 @@ export function PeriodCalendarSheet({
         profile.periodLength,
       ),
     [focusedDate, profile.lastPeriodStart, profile.cycleLength, profile.periodLength],
+  );
+
+  const lateInfo = useMemo(
+    () =>
+      getLatePeriodInfo(
+        profile.lastPeriodStart,
+        profile.cycleLength,
+        todayIso,
+        dailyLogs,
+      ),
+    [profile.lastPeriodStart, profile.cycleLength, todayIso, dailyLogs],
   );
 
   const focusedLog = dailyLogs[focusedDate];
@@ -181,11 +193,21 @@ export function PeriodCalendarSheet({
                   );
                   const log = dailyLogs[cell.iso];
                   const hasLoggedFlow = Boolean(log && log.flow !== 'none');
+                  const explicitlyCleared = Boolean(log && log.flow === 'none');
                   const isFuture = cell.iso > todayIso;
-                  const isPeriodDay = hasLoggedFlow || (!isFuture && info.id === 'menstrual');
-                  const isPredictedPeriod = isFuture && info.id === 'menstrual' && !hasLoggedFlow;
-                  const isPeakOvulation = info.dayInCycle === info.ovulationDay;
+                  const isLateDay =
+                    lateInfo.isLate &&
+                    cell.iso >= lateInfo.expectedStartIso &&
+                    cell.iso <= todayIso &&
+                    !hasLoggedFlow;
+                  const isPeriodDay =
+                    hasLoggedFlow ||
+                    (!isFuture && !isLateDay && info.id === 'menstrual' && !explicitlyCleared);
+                  const isPredictedPeriod =
+                    isFuture && info.id === 'menstrual' && !hasLoggedFlow && !explicitlyCleared;
+                  const isPeakOvulation = !isLateDay && info.dayInCycle === info.ovulationDay;
                   const isFertileDay =
+                    !isLateDay &&
                     info.dayInCycle >= info.fertileWindowStart &&
                     info.dayInCycle <= info.fertileWindowEnd;
                   const isSelected = cell.iso === focusedDate;
@@ -202,13 +224,15 @@ export function PeriodCalendarSheet({
                         className={`w-9 h-9 rounded-full flex items-center justify-center text-xs font-mono tabular-nums font-semibold transition-all ${
                           isPeriodDay
                             ? 'bg-[#E63946] text-white'
-                            : isPeakOvulation
-                              ? 'bg-[#1E9E6A] text-white'
-                              : isFertileDay
-                                ? 'bg-[#2BB3A3]/18 border border-[#2BB3A3]/55 text-[#147A6E] dark:text-[#7CE8DB]'
-                                : isPredictedPeriod
-                                  ? 'border border-dashed border-[#E63946]/70 text-[#E63946]'
-                                  : 'text-[var(--fc-text)] hover:bg-[var(--fc-surface-muted)]'
+                            : isLateDay
+                              ? 'bg-[#8357E8] text-white'
+                              : isPeakOvulation
+                                ? 'bg-[#1E9E6A] text-white'
+                                : isFertileDay
+                                  ? 'bg-[#2BB3A3]/18 border border-[#2BB3A3]/55 text-[#147A6E] dark:text-[#7CE8DB]'
+                                  : isPredictedPeriod
+                                    ? 'border border-dashed border-[#E63946]/70 text-[#E63946]'
+                                    : 'text-[var(--fc-text)] hover:bg-[var(--fc-surface-muted)]'
                         } ${isSelected ? 'ring-2 ring-[#8357E8] ring-offset-2 ring-offset-[var(--fc-bg)]' : ''} ${
                           isToday && !isSelected ? 'ring-1 ring-[#8357E8]' : ''
                         }`}
@@ -218,10 +242,13 @@ export function PeriodCalendarSheet({
 
                       <span className="h-2.5 flex items-center justify-center mt-0.5">
                         {isPeriodDay && <Droplet className="w-2.5 h-2.5 text-[#E63946] fill-[#E63946]" />}
-                        {!isPeriodDay && isPeakOvulation && (
+                        {!isPeriodDay && isLateDay && (
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#8357E8]" />
+                        )}
+                        {!isPeriodDay && !isLateDay && isPeakOvulation && (
                           <Sparkles className="w-2.5 h-2.5 text-[#1E9E6A]" />
                         )}
-                        {!isPeriodDay && !isPeakOvulation && isPredictedPeriod && (
+                        {!isPeriodDay && !isLateDay && !isPeakOvulation && isPredictedPeriod && (
                           <span className="w-1 h-1 rounded-full bg-[#E63946]" />
                         )}
                       </span>
@@ -235,7 +262,7 @@ export function PeriodCalendarSheet({
       </div>
 
       {/* Floating Edit Period Dates Pill + Sticky Bottom Selected Day Detail Sheet */}
-      <div className="shrink-0 bg-[var(--fc-surface)] border-t border-[var(--fc-border)] px-4 pt-3 pb-5 relative shadow-lg">
+      <div className="shrink-0 bg-[var(--fc-surface)] border-t border-[var(--fc-border)] px-4 pt-3 pb-[calc(20px+var(--fc-safe-bottom))] relative shadow-lg">
         <div className="absolute -top-6 left-1/2 -translate-x-1/2">
           <button
             type="button"

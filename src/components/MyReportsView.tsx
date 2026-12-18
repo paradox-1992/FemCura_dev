@@ -1,12 +1,13 @@
 import { useState } from 'react';
-import { ArrowLeft, Calendar, FileText, Plus, Trash2, X } from 'lucide-react';
-import { formatReadableDate } from '../lib/cycleMath';
+import { ArrowLeft, Calendar, FileText, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { formatReadableDate, isValidIsoDate } from '../lib/cycleMath';
 import type { MedicalReportRecord } from '../types';
 
 interface MyReportsViewProps {
   reports: MedicalReportRecord[];
   defaultDate: string;
   onAddReport: (report: MedicalReportRecord) => void;
+  onUpdateReport?: (report: MedicalReportRecord) => void;
   onDeleteReport: (id: string) => void;
   onClose: () => void;
 }
@@ -23,29 +24,56 @@ export function MyReportsView({
   reports,
   defaultDate,
   onAddReport,
+  onUpdateReport,
   onDeleteReport,
   onClose,
 }: MyReportsViewProps) {
-  const [showAddForm, setShowAddForm] = useState(false);
+  const [showForm, setShowForm] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState<MedicalReportRecord['category']>('Ultrasound');
   const [date, setDate] = useState(defaultDate);
   const [notes, setNotes] = useState('');
 
+  function openNewForm() {
+    setEditingId(null);
+    setTitle('');
+    setCategory('Ultrasound');
+    setDate(defaultDate);
+    setNotes('');
+    setShowForm(true);
+  }
+
+  function openEditForm(rep: MedicalReportRecord) {
+    setEditingId(rep.id);
+    setTitle(rep.title);
+    setCategory(rep.category);
+    setDate(isValidIsoDate(rep.date) ? rep.date : defaultDate);
+    setNotes(rep.notes);
+    setShowForm(true);
+  }
+
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     const trimmed = title.trim();
     if (!trimmed) return;
-    onAddReport({
-      id: `report_${Date.now()}`,
+    const safeDate = isValidIsoDate(date) ? date : defaultDate;
+    const payload: MedicalReportRecord = {
+      id: editingId ?? `report_${Date.now()}`,
       title: trimmed.slice(0, 100),
       category,
-      date,
+      date: safeDate,
       notes: notes.trim().slice(0, 400),
-    });
+    };
+    if (editingId && onUpdateReport) {
+      onUpdateReport(payload);
+    } else {
+      onAddReport(payload);
+    }
+    setEditingId(null);
     setTitle('');
     setNotes('');
-    setShowAddForm(false);
+    setShowForm(false);
   }
 
   return (
@@ -62,7 +90,7 @@ export function MyReportsView({
         <h1 className="font-display text-lg font-medium text-[var(--fc-text)]">My Reports</h1>
         <button
           type="button"
-          onClick={() => setShowAddForm(true)}
+          onClick={openNewForm}
           className="fc-btn-primary min-h-[38px] px-3.5 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
         >
           <Plus className="w-3.5 h-3.5" />
@@ -70,7 +98,7 @@ export function MyReportsView({
         </button>
       </header>
 
-      <div className="flex-1 overflow-y-auto px-4 py-5 max-w-xl w-full mx-auto space-y-4">
+      <div className="flex-1 overflow-y-auto px-4 py-5 pb-[calc(32px+var(--fc-safe-bottom))] max-w-xl w-full mx-auto space-y-4">
         <p className="text-xs text-[var(--fc-text-secondary)] leading-relaxed">
           Keep your ultrasounds, iron & hormone lab panels, and Ob-Gyn visit notes organized in one private place.
         </p>
@@ -88,7 +116,7 @@ export function MyReportsView({
             </div>
             <button
               type="button"
-              onClick={() => setShowAddForm(true)}
+              onClick={openNewForm}
               className="fc-btn-primary min-h-[44px] px-5 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
             >
               <Plus className="w-4 h-4" />
@@ -120,33 +148,49 @@ export function MyReportsView({
                     </p>
                   )}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => onDeleteReport(rep.id)}
-                  aria-label={`Delete ${rep.title}`}
-                  className="w-9 h-9 rounded-xl text-[var(--fc-text-secondary)] hover:text-[#E63946] hover:bg-[#E63946]/10 flex items-center justify-center shrink-0 cursor-pointer"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
+                <div className="flex items-center gap-1 shrink-0">
+                  {onUpdateReport && (
+                    <button
+                      type="button"
+                      onClick={() => openEditForm(rep)}
+                      aria-label={`Edit ${rep.title}`}
+                      className="w-9 h-9 rounded-xl text-[var(--fc-text-secondary)] hover:text-[#8357E8] hover:bg-[#8357E8]/10 flex items-center justify-center cursor-pointer"
+                    >
+                      <Pencil className="w-4 h-4" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => onDeleteReport(rep.id)}
+                    aria-label={`Delete ${rep.title}`}
+                    className="w-9 h-9 rounded-xl text-[var(--fc-text-secondary)] hover:text-[#E63946] hover:bg-[#E63946]/10 flex items-center justify-center cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
               </li>
             ))}
           </ul>
         )}
       </div>
 
-      {showAddForm && (
-        <div className="fixed inset-0 z-[60] bg-black/65 backdrop-blur-xs flex items-end sm:items-center justify-center">
+      {showForm && (
+        <div
+          onClick={() => setShowForm(false)}
+          className="fixed inset-0 z-[60] bg-black/65 backdrop-blur-xs flex items-end sm:items-center justify-center"
+        >
           <form
+            onClick={(e) => e.stopPropagation()}
             onSubmit={handleSubmit}
-            className="w-full sm:max-w-md rounded-t-[28px] sm:rounded-[28px] fc-card p-5 sm:p-6 space-y-4 shadow-2xl"
+            className="w-full sm:max-w-md rounded-t-[28px] sm:rounded-[28px] fc-card p-5 pb-[calc(24px+var(--fc-safe-bottom))] sm:p-6 space-y-4 shadow-2xl"
           >
             <div className="flex items-center justify-between">
               <h2 className="font-display text-lg font-medium text-[var(--fc-text)]">
-                Add Medical Report
+                {editingId ? 'Edit Medical Report' : 'Add Medical Report'}
               </h2>
               <button
                 type="button"
-                onClick={() => setShowAddForm(false)}
+                onClick={() => setShowForm(false)}
                 aria-label="Close form"
                 className="w-9 h-9 rounded-full bg-[var(--fc-surface-muted)] text-[var(--fc-text-secondary)] hover:text-[var(--fc-text)] flex items-center justify-center cursor-pointer"
               >
@@ -238,7 +282,7 @@ export function MyReportsView({
               type="submit"
               className="fc-btn-primary w-full min-h-[48px] text-sm font-semibold cursor-pointer"
             >
-              Save Report
+              {editingId ? 'Save Changes' : 'Save Report'}
             </button>
           </form>
         </div>

@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { DAILY_TIPS_BY_PHASE } from '../data/dailyTips';
 import { INSIGHTS_LIBRARY } from '../data/insightsLibrary';
-import { addDays, parseIsoDate } from '../lib/cycleMath';
+import { addDays, getCycleVariationInfo, parseIsoDate } from '../lib/cycleMath';
 import { FEMCURA_MEDIA } from '../lib/femcuraMedia';
 import { ArticleCoverArt } from './ArticleCoverArt';
 import { CycleAnalysisCard } from './CycleAnalysisSection';
@@ -54,6 +54,7 @@ interface PeriodsHomeViewProps {
   onSaveDailyLog: (entry: DailyLog) => Promise<void>;
   onMarkPeriodStart: (iso: string) => Promise<void>;
   onUpdateProfile: (patch: Partial<UserProfile>) => Promise<void>;
+  onRequestPregnancyMode?: () => void;
   onAddPastCycle: (record: PastCycleRecord) => void;
   onOpenNutrition: () => void;
   onOpenLuna: () => void;
@@ -104,6 +105,7 @@ export function PeriodsHomeView({
   onSaveDailyLog,
   onMarkPeriodStart,
   onUpdateProfile,
+  onRequestPregnancyMode,
   onAddPastCycle,
   onOpenNutrition,
   onOpenLuna,
@@ -158,7 +160,9 @@ export function PeriodsHomeView({
     const fertileStartIso = addDays(nextOvulationIso, -4);
     const fertileEndIso = addDays(nextOvulationIso, 1);
 
-    const isRegular = profile.cycleLength >= 25 && profile.cycleLength <= 32;
+    const variationInfo = getCycleVariationInfo(profile.cycleLength, pastCycles);
+    const isRegular =
+      profile.cycleLength >= 24 && profile.cycleLength <= 35 && variationInfo.isNormal;
     return {
       variation: isRegular ? 'Regular' : 'Variable',
       fertileRange: `${formatShortMonthDay(fertileStartIso)} – ${formatShortMonthDay(fertileEndIso)}`,
@@ -168,7 +172,7 @@ export function PeriodsHomeView({
       nextPeriod: formatShortMonthDay(nextPeriodIso),
       nextPeriodIso,
     };
-  }, [selectedDate, cyclePhase, profile.cycleLength]);
+  }, [selectedDate, cyclePhase, profile.cycleLength, pastCycles]);
 
   const phaseBanner = PHASE_COPY[cyclePhase.id];
   const tips = DAILY_TIPS_BY_PHASE[cyclePhase.id];
@@ -203,8 +207,8 @@ export function PeriodsHomeView({
       symptoms: nextSymptoms,
       mood: selectedLog?.mood ?? 'none',
       energy: selectedLog?.energy ?? 3,
-      sleepHours: selectedLog?.sleepHours ?? 7.5,
-      waterMl: selectedLog?.waterMl ?? 1250,
+      sleepHours: selectedLog?.sleepHours ?? 0,
+      waterMl: selectedLog?.waterMl ?? 0,
       notes: selectedLog?.notes ?? '',
     });
   }
@@ -219,8 +223,8 @@ export function PeriodsHomeView({
       symptoms: selectedLog?.symptoms ?? [],
       mood: nextMood,
       energy: selectedLog?.energy ?? 3,
-      sleepHours: selectedLog?.sleepHours ?? 7.5,
-      waterMl: selectedLog?.waterMl ?? 1250,
+      sleepHours: selectedLog?.sleepHours ?? 0,
+      waterMl: selectedLog?.waterMl ?? 0,
       notes: selectedLog?.notes ?? '',
     });
   }
@@ -338,13 +342,23 @@ export function PeriodsHomeView({
             </div>
             <button
               type="button"
-              onClick={() =>
-                void onUpdateProfile({
-                  trackingMode: profile.trackingMode === 'pregnancy' ? 'cycle' : 'pregnancy',
-                  ironGoalMg: profile.trackingMode === 'pregnancy' ? 18 : 27,
-                  folateGoalMcg: profile.trackingMode === 'pregnancy' ? 400 : 600,
-                })
-              }
+              onClick={() => {
+                if (profile.trackingMode === 'pregnancy') {
+                  void onUpdateProfile({
+                    trackingMode: 'cycle',
+                    ironGoalMg: 18,
+                    folateGoalMcg: 400,
+                  });
+                } else if (onRequestPregnancyMode) {
+                  onRequestPregnancyMode();
+                } else {
+                  void onUpdateProfile({
+                    trackingMode: 'pregnancy',
+                    ironGoalMg: 27,
+                    folateGoalMcg: 600,
+                  });
+                }
+              }}
               className="text-xs font-semibold text-[#8357E8] dark:text-[#C4B5FD] hover:underline underline-offset-4 cursor-pointer"
             >
               {profile.trackingMode === 'pregnancy' ? 'Switch to Periods' : 'Pregnancy mode'}

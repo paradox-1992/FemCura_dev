@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowLeft,
   ArrowUp,
@@ -19,6 +19,7 @@ import type { CyclePhaseInfo, LunaMessage, PregnancyStageInfo, UserProfile } fro
 
 interface LunaAssistantViewProps {
   profile: UserProfile;
+  displayName?: string;
   cyclePhase: CyclePhaseInfo;
   pregnancy: PregnancyStageInfo;
   contextSummary: string;
@@ -36,19 +37,146 @@ interface HighlightPrompt {
   full: string;
 }
 
+interface BrowserSpeechRecognitionEvent {
+  error?: string;
+}
+
 interface BrowserSpeechRecognition {
   lang: string;
   interimResults: boolean;
   maxAlternatives: number;
   onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-  onerror: (() => void) | null;
+  onerror: ((event: BrowserSpeechRecognitionEvent) => void) | null;
   onend: (() => void) | null;
   start: () => void;
   stop: () => void;
 }
 
+function renderInlineMarkdown(text: string): ReactNode[] {
+  const nodes: ReactNode[] = [];
+  const tokenRe = /(\*\*[^*]+\*\*|`[^`]+`|\*[^*\n]+\*)/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  let keyIdx = 0;
+
+  while ((match = tokenRe.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      nodes.push(text.slice(lastIndex, match.index));
+    }
+    const token = match[0];
+    if (token.startsWith('**') && token.endsWith('**')) {
+      nodes.push(
+        <strong key={`b_${keyIdx++}`} className="font-semibold text-[var(--fc-text)]">
+          {token.slice(2, -2)}
+        </strong>,
+      );
+    } else if (token.startsWith('`') && token.endsWith('`')) {
+      nodes.push(
+        <code
+          key={`c_${keyIdx++}`}
+          className="px-1.5 py-0.5 rounded bg-[var(--fc-surface-muted)] font-mono text-[12px]"
+        >
+          {token.slice(1, -1)}
+        </code>,
+      );
+    } else if (token.startsWith('*') && token.endsWith('*')) {
+      nodes.push(
+        <em key={`i_${keyIdx++}`} className="italic">
+          {token.slice(1, -1)}
+        </em>,
+      );
+    }
+    lastIndex = match.index + token.length;
+  }
+
+  if (lastIndex < text.length) {
+    nodes.push(text.slice(lastIndex));
+  }
+  return nodes;
+}
+
+function FormattedAssistantMessage({ content }: { content: string }) {
+  const lines = content.replace(/\r\n/g, '\n').split('\n');
+  const blocks: ReactNode[] = [];
+  let listItems: { ordered: boolean; items: string[] } | null = null;
+  let blockKey = 0;
+
+  const flushList = () => {
+    if (!listItems) return;
+    if (listItems.ordered) {
+      blocks.push(
+        <ol key={`ol_${blockKey++}`} className="list-decimal pl-5 space-y-1 my-1.5">
+          {listItems.items.map((item, idx) => (
+            <li key={idx} className="leading-relaxed">
+              {renderInlineMarkdown(item)}
+            </li>
+          ))}
+        </ol>,
+      );
+    } else {
+      blocks.push(
+        <ul key={`ul_${blockKey++}`} className="list-disc pl-5 space-y-1 my-1.5">
+          {listItems.items.map((item, idx) => (
+            <li key={idx} className="leading-relaxed">
+              {renderInlineMarkdown(item)}
+            </li>
+          ))}
+        </ul>,
+      );
+    }
+    listItems = null;
+  };
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) {
+      flushList();
+      continue;
+    }
+
+    const headingMatch = /^(#{1,3})\s+(.+)$/.exec(trimmed);
+    if (headingMatch) {
+      flushList();
+      blocks.push(
+        <p key={`h_${blockKey++}`} className="font-semibold text-[var(--fc-text)] pt-1.5 pb-0.5">
+          {renderInlineMarkdown(headingMatch[2])}
+        </p>,
+      );
+      continue;
+    }
+
+    const bulletMatch = /^[-*•]\s+(.+)$/.exec(trimmed);
+    if (bulletMatch) {
+      if (listItems && listItems.ordered) flushList();
+      if (!listItems) listItems = { ordered: false, items: [] };
+      listItems.items.push(bulletMatch[1]);
+      continue;
+    }
+
+    const orderedMatch = /^\d+\.\s+(.+)$/.exec(trimmed);
+    if (orderedMatch) {
+      if (listItems && !listItems.ordered) flushList();
+      if (!listItems) listItems = { ordered: true, items: [] };
+      listItems.items.push(orderedMatch[1]);
+      continue;
+    }
+
+    flushList();
+    blocks.push(
+      <p key={`p_${blockKey++}`} className="leading-relaxed my-1 first:mt-0 last:mb-0">
+        {renderInlineMarkdown(trimmed)}
+      </p>,
+    );
+  }
+
+  flushList();
+
+  return <Fragment>{blocks}</Fragment>;
+}
+
 export function LunaAssistantView({
   profile,
+  displayName,
   cyclePhase,
   pregnancy,
   contextSummary,
@@ -64,19 +192,27 @@ export function LunaAssistantView({
   const [isSending, setIsSending] = useState(false);
   const [errorText, setErrorText] = useState('');
   const [showHistory, setShowHistory] = useState(false);
-  const [sessionStartIndex, setSessionStartIndex] = useState<number>(() => messages.length);
+  // Start at 0 so returning to Chat tab preserves the visible ongoing conversation
+  const [sessionStartIndex, setSessionStartIndex] = useState<number>(0);
   const [isListening, setIsListening] = useState(false);
 
-  // Designer Voice Call Mode state (Matching NutritionChatInsights.kt VoiceCallScreen)
+  // Track live visualViewport height so mobile virtual keyboards never hide chat or composer
+  const [viewportHeight, setViewportHeight] = useState<number | null>(null);
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
+
+  // Designer Voice Call Mode state
   const [voiceCallOpen, setVoiceCallOpen] = useState(false);
   const [voiceMuted, setVoiceMuted] = useState(false);
   const [voiceSpeaker, setVoiceSpeaker] = useState(true);
-  const [voiceStatus, setVoiceStatus] = useState<'idle' | 'listening' | 'thinking' | 'speaking'>('idle');
+  const [voiceStatus, setVoiceStatus] = useState<'idle' | 'listening' | 'thinking' | 'speaking'>(
+    'idle',
+  );
   const [voiceTranscript, setVoiceTranscript] = useState('');
   const [voiceLastReply, setVoiceLastReply] = useState('');
 
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const scrollAreaRef = useRef<HTMLDivElement>(null);
 
   const stageLabel =
     profile.trackingMode === 'pregnancy'
@@ -134,6 +270,35 @@ export function LunaAssistantView({
     }
   }, [messages.length, sessionStartIndex]);
 
+  // Listen to VisualViewport changes on mobile (Android WebView, Chrome, Safari)
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+
+    const baselineHeight = window.innerHeight;
+    const syncViewport = () => {
+      const h = Math.round(vv.height);
+      setViewportHeight(h);
+      const isKb = baselineHeight - h > 110;
+      setKeyboardOpen(isKb);
+      if (isKb) {
+        // Keep viewport pinned to top so iOS/Android doesn't scroll header out of view
+        window.scrollTo(0, 0);
+        window.setTimeout(() => {
+          bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+        }, 80);
+      }
+    };
+
+    syncViewport();
+    vv.addEventListener('resize', syncViewport);
+    vv.addEventListener('scroll', syncViewport);
+    return () => {
+      vv.removeEventListener('resize', syncViewport);
+      vv.removeEventListener('scroll', syncViewport);
+    };
+  }, []);
+
   useEffect(() => {
     if (initialPrompt && initialPrompt.trim()) {
       const prompt = initialPrompt.trim();
@@ -144,7 +309,7 @@ export function LunaAssistantView({
   }, [initialPrompt]);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [activeMessages.length, streamingText, pendingUserText]);
 
   useEffect(() => {
@@ -160,7 +325,8 @@ export function LunaAssistantView({
     if (!voiceSpeaker || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     try {
       window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(text.slice(0, 600));
+      const plain = text.replace(/[*#`]/g, '').slice(0, 600);
+      const utter = new SpeechSynthesisUtterance(plain);
       utter.rate = 1.0;
       utter.onstart = () => setVoiceStatus('speaking');
       utter.onend = () => setVoiceStatus('idle');
@@ -178,7 +344,8 @@ export function LunaAssistantView({
     };
     const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
     if (!SpeechRec) {
-      const msg = 'Voice input is not supported in this browser. Type your question below.';
+      const msg =
+        'Voice recognition is unavailable in this mobile view or browser. Please type your message below.';
       if (forVoiceCall) {
         setVoiceLastReply(msg);
       } else {
@@ -203,18 +370,42 @@ export function LunaAssistantView({
         }
       }
     };
-    rec.onerror = () => {
+    rec.onerror = (event) => {
       setIsListening(false);
       if (forVoiceCall) setVoiceStatus('idle');
+      const code = event?.error;
+      if (code === 'not-allowed' || code === 'service-not-allowed') {
+        const msg = 'Microphone access was blocked. Allow microphone permission or type below.';
+        if (forVoiceCall) setVoiceLastReply(msg);
+        else setErrorText(msg);
+      } else if (code === 'no-speech') {
+        const msg = 'No speech detected. Tap the microphone and try again.';
+        if (forVoiceCall) setVoiceLastReply(msg);
+        else setErrorText(msg);
+      } else if (code && code !== 'aborted') {
+        const msg = 'Could not capture voice right now. Please type your question below.';
+        if (forVoiceCall) setVoiceLastReply(msg);
+        else setErrorText(msg);
+      }
     };
     rec.onend = () => {
       setIsListening(false);
       if (forVoiceCall && voiceStatus === 'listening') setVoiceStatus('idle');
     };
     recognitionRef.current = rec;
-    setIsListening(true);
-    if (forVoiceCall) setVoiceStatus('listening');
-    rec.start();
+    try {
+      setIsListening(true);
+      if (forVoiceCall) setVoiceStatus('listening');
+      rec.start();
+    } catch {
+      setIsListening(false);
+      if (forVoiceCall) {
+        setVoiceStatus('idle');
+        setVoiceLastReply('Voice capture could not start on this device. Please type below.');
+      } else {
+        setErrorText('Voice capture could not start on this device. Please type below.');
+      }
+    }
   }
 
   function toggleVoiceInput() {
@@ -259,7 +450,7 @@ export function LunaAssistantView({
       const contentType = response.headers.get('content-type') || '';
       if (!contentType.includes('text/event-stream')) {
         throw new Error(
-          'Aria could not reach the FemCura AI server. If you are running an APK, publish the app and set VITE_API_BASE_URL before building.',
+          'Aria could not reach the FemCura AI server. Please check your connection and try again.',
         );
       }
 
@@ -366,10 +557,19 @@ export function LunaAssistantView({
     setVoiceCallOpen(false);
   }
 
+  const greetingName = displayName?.trim() ? displayName.trim() : 'there';
+
   return (
-    <div className="max-w-3xl mx-auto flex flex-col min-h-[calc(100dvh-146px)] lg:min-h-[calc(100dvh-110px)] relative">
-      {/* Designer Aria Header (Matching NutritionChatInsights.kt) */}
-      <div className="flex items-center justify-between gap-2 pb-3 border-b border-[var(--fc-border)]">
+    <div
+      className="max-w-3xl w-full mx-auto flex flex-col relative overflow-hidden"
+      style={{
+        height: viewportHeight
+          ? `calc(${viewportHeight}px - var(--fc-safe-top, 0px) - 12px)`
+          : 'calc(100dvh - var(--fc-safe-top, 0px) - 16px)',
+      }}
+    >
+      {/* Fixed Aria Header */}
+      <div className="shrink-0 flex items-center justify-between gap-2 pb-3 border-b border-[var(--fc-border)] bg-[var(--fc-bg)]">
         <button
           type="button"
           onClick={onBack}
@@ -431,13 +631,16 @@ export function LunaAssistantView({
         </div>
       </div>
 
-      {/* Chat Viewport */}
-      <div className="flex-1 overflow-y-auto py-5 space-y-4">
+      {/* Independent Scrollable Chat Viewport */}
+      <div
+        ref={scrollAreaRef}
+        className="flex-1 min-h-0 overflow-y-auto overscroll-contain py-4 space-y-4 pr-0.5"
+      >
         {activeMessages.length === 0 && !pendingUserText ? (
-          <div className="flex flex-col items-center text-center pt-3 sm:pt-6 space-y-6">
+          <div className="flex flex-col items-center text-center pt-2 sm:pt-6 space-y-5">
             {/* Iridescent Aria Orb Portrait */}
             <div className="relative">
-              <div className="w-24 h-24 rounded-full fc-aria-orb fc-orb-animate p-1 flex items-center justify-center">
+              <div className="w-22 h-22 sm:w-24 sm:h-24 rounded-full fc-aria-orb fc-orb-animate p-1 flex items-center justify-center">
                 <img
                   src={FEMCURA_MEDIA.ariaPortrait}
                   alt="Aria AI Companion"
@@ -448,7 +651,7 @@ export function LunaAssistantView({
 
             <div className="space-y-2 max-w-md px-2">
               <div className="text-sm font-semibold text-[#8357E8] dark:text-[#C4B5FD]">
-                Hi {profile.displayName}
+                Hi {greetingName}
               </div>
               <h2 className="font-display text-2xl sm:text-3xl text-[var(--fc-text)] leading-snug">
                 I’m Aria, your personalized FemCura companion.
@@ -487,13 +690,17 @@ export function LunaAssistantView({
                 className={`flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}`}
               >
                 <div
-                  className={`max-w-[88%] sm:max-w-[82%] rounded-[20px] px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap ${
+                  className={`max-w-[88%] sm:max-w-[82%] rounded-[20px] px-4 py-3 text-sm leading-relaxed break-words ${
                     msg.role === 'user'
-                      ? 'fc-gradient text-white shadow-sm'
+                      ? 'fc-gradient text-white shadow-sm whitespace-pre-wrap'
                       : 'bg-[var(--fc-surface)] border border-[var(--fc-border)] text-[var(--fc-text)]'
                   }`}
                 >
-                  {msg.content}
+                  {msg.role === 'assistant' ? (
+                    <FormattedAssistantMessage content={msg.content} />
+                  ) : (
+                    msg.content
+                  )}
                 </div>
                 <span className="text-[11px] text-[var(--fc-text-secondary)] mt-1 px-1">
                   {msg.role === 'user' ? 'You' : 'Aria'} · {msg.phaseContext}
@@ -503,7 +710,7 @@ export function LunaAssistantView({
 
             {pendingUserText && (
               <div className="flex flex-col items-end">
-                <div className="max-w-[88%] rounded-[20px] px-4 py-3 text-sm leading-relaxed fc-gradient text-white">
+                <div className="max-w-[88%] rounded-[20px] px-4 py-3 text-sm leading-relaxed fc-gradient text-white whitespace-pre-wrap break-words">
                   {pendingUserText}
                 </div>
                 <span className="text-[11px] text-[var(--fc-text-secondary)] mt-1 px-1">
@@ -514,8 +721,10 @@ export function LunaAssistantView({
 
             {isSending && (
               <div className="flex flex-col items-start">
-                <div className="max-w-[88%] rounded-[20px] px-4 py-3 text-sm leading-relaxed bg-[var(--fc-surface)] border border-[var(--fc-border)] text-[var(--fc-text)] whitespace-pre-wrap">
-                  {streamingText || (
+                <div className="max-w-[88%] rounded-[20px] px-4 py-3 text-sm leading-relaxed bg-[var(--fc-surface)] border border-[var(--fc-border)] text-[var(--fc-text)] break-words">
+                  {streamingText ? (
+                    <FormattedAssistantMessage content={streamingText} />
+                  ) : (
                     <span className="inline-flex items-center gap-2 text-[#8357E8] dark:text-[#C4B5FD]">
                       <Loader2 className="w-4 h-4 animate-spin" />
                       Aria is preparing your guidance...
@@ -532,56 +741,67 @@ export function LunaAssistantView({
             {errorText}
           </div>
         )}
-        <div ref={bottomRef} />
+        <div ref={bottomRef} className="h-1" />
       </div>
 
-      {/* Bottom Rounded Pill Composer */}
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          void sendQuestion(input);
-        }}
-        className="pt-2 pb-1 flex items-center gap-2 sticky bottom-0 bg-[var(--fc-bg)]"
+      {/* Bottom Rounded Pill Composer pinned cleanly above virtual keyboard */}
+      <div
+        className={`shrink-0 pt-2 bg-[var(--fc-bg)] border-t border-[var(--fc-border)]/50 ${
+          keyboardOpen ? 'pb-2' : 'pb-[calc(10px+var(--fc-safe-bottom))] lg:pb-1'
+        }`}
       >
-        <div className="flex-1 flex items-center bg-[var(--fc-surface)] border border-[var(--fc-border)] focus-within:border-[#8357E8] rounded-full pl-4 pr-1.5 min-h-[52px] shadow-xs">
-          <input
-            type="text"
-            maxLength={2000}
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            placeholder="Ask Aria anything..."
-            className="flex-1 bg-transparent text-sm text-[var(--fc-text)] placeholder:text-[var(--fc-text-secondary)] focus:outline-none min-w-0"
-          />
-          <button
-            type="button"
-            onClick={toggleVoiceInput}
-            aria-label={isListening ? 'Stop voice input' : 'Voice input'}
-            className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
-              isListening
-                ? 'fc-gradient text-white'
-                : 'text-[var(--fc-text-secondary)] hover:text-[var(--fc-text)] hover:bg-[var(--fc-surface-muted)]'
-            }`}
-          >
-            {isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
-          </button>
-        </div>
-
-        <button
-          type="submit"
-          disabled={isSending || !input.trim()}
-          aria-label="Send message to Aria"
-          className="w-[52px] h-[52px] flex items-center justify-center rounded-full fc-gradient hover:opacity-95 disabled:opacity-40 text-white transition-opacity shrink-0 shadow-md shadow-[#8357E8]/25 cursor-pointer"
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void sendQuestion(input);
+          }}
+          className="flex items-center gap-2"
         >
-          <ArrowUp className="w-5 h-5" />
-        </button>
-      </form>
-      {(activeMessages.length > 0 || pendingUserText) && (
-        <p className="text-[10px] text-[var(--fc-text-secondary)] text-center pt-1 pb-0.5 leading-snug">
-          Aria provides educational wellness information only and is not a substitute for professional medical advice.
-        </p>
-      )}
+          <div className="flex-1 flex items-center bg-[var(--fc-surface)] border border-[var(--fc-border)] focus-within:border-[#8357E8] rounded-full pl-4 pr-1.5 min-h-[50px] shadow-xs">
+            <input
+              type="text"
+              maxLength={2000}
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onFocus={() => {
+                window.setTimeout(() => {
+                  bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+                }, 120);
+              }}
+              placeholder="Ask Aria anything..."
+              className="flex-1 bg-transparent text-sm text-[var(--fc-text)] placeholder:text-[var(--fc-text-secondary)] focus:outline-none min-w-0"
+            />
+            <button
+              type="button"
+              onClick={toggleVoiceInput}
+              aria-label={isListening ? 'Stop voice input' : 'Voice input'}
+              className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
+                isListening
+                  ? 'fc-gradient text-white'
+                  : 'text-[var(--fc-text-secondary)] hover:text-[var(--fc-text)] hover:bg-[var(--fc-surface-muted)]'
+              }`}
+            >
+              {isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+            </button>
+          </div>
 
-      {/* Designer Voice Call Screen Overlay (Matching NutritionChatInsights.kt) */}
+          <button
+            type="submit"
+            disabled={isSending || !input.trim()}
+            aria-label="Send message to Aria"
+            className="w-[50px] h-[50px] flex items-center justify-center rounded-full fc-gradient hover:opacity-95 disabled:opacity-40 text-white transition-opacity shrink-0 shadow-md shadow-[#8357E8]/25 cursor-pointer"
+          >
+            <ArrowUp className="w-5 h-5" />
+          </button>
+        </form>
+        {!keyboardOpen && (activeMessages.length > 0 || pendingUserText) && (
+          <p className="text-[10px] text-[var(--fc-text-secondary)] text-center pt-1.5 leading-snug">
+            Aria provides educational wellness information only and is not a substitute for professional medical advice.
+          </p>
+        )}
+      </div>
+
+      {/* Designer Voice Call Screen Overlay */}
       {voiceCallOpen && (
         <div className="fixed inset-0 z-[70] bg-[var(--fc-bg)] flex flex-col items-center justify-between px-6 pt-[calc(24px+var(--fc-safe-top))] pb-[calc(32px+var(--fc-safe-bottom))]">
           <div className="w-full max-w-md flex items-center justify-between">
@@ -647,7 +867,7 @@ export function LunaAssistantView({
               )}
               {voiceLastReply && (
                 <p className="text-sm text-[var(--fc-text)] leading-relaxed line-clamp-4">
-                  {voiceLastReply}
+                  {voiceLastReply.replace(/[*#`]/g, '')}
                 </p>
               )}
             </div>
@@ -706,8 +926,14 @@ export function LunaAssistantView({
 
       {/* Saved History Modal Sheet */}
       {showHistory && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center">
-          <div className="w-full sm:max-w-md max-h-[80dvh] rounded-t-3xl sm:rounded-3xl bg-[var(--fc-surface)] border-t sm:border border-[var(--fc-border)] flex flex-col overflow-hidden shadow-2xl">
+        <div
+          onClick={() => setShowHistory(false)}
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-md max-h-[80dvh] rounded-t-3xl sm:rounded-3xl bg-[var(--fc-surface)] border-t sm:border border-[var(--fc-border)] flex flex-col overflow-hidden shadow-2xl"
+          >
             <div className="px-5 py-4 border-b border-[var(--fc-border)] flex items-center justify-between">
               <h3 className="font-display text-xl text-[var(--fc-text)]">Conversation History</h3>
               <button
@@ -719,7 +945,7 @@ export function LunaAssistantView({
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
+            <div className="flex-1 overflow-y-auto p-4 pb-[calc(24px+var(--fc-safe-bottom))] space-y-2.5">
               {messages.length === 0 ? (
                 <p className="text-sm text-[var(--fc-text-secondary)] text-center py-8">
                   No past conversations saved yet. Ask Aria your first question!

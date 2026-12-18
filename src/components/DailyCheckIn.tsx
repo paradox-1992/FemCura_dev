@@ -30,10 +30,10 @@ export function DailyCheckIn({
 }: DailyCheckInProps) {
   const [flow, setFlow] = useState<FlowLevel>(existingLog?.flow ?? 'none');
   const [symptoms, setSymptoms] = useState<string[]>(existingLog?.symptoms ?? []);
-  const [mood, setMood] = useState<MoodLevel>(existingLog?.mood ?? 'calm');
+  const [mood, setMood] = useState<MoodLevel>(existingLog?.mood ?? 'none');
   const [energy, setEnergy] = useState<number>(existingLog?.energy ?? 3);
   const [sleepHours, setSleepHours] = useState<number>(existingLog?.sleepHours ?? 7.5);
-  const [waterMl, setWaterMl] = useState<number>(existingLog?.waterMl ?? 1250);
+  const [waterMl, setWaterMl] = useState<number>(existingLog?.waterMl ?? 0);
   const [notes, setNotes] = useState<string>(existingLog?.notes ?? '');
   const [justSaved, setJustSaved] = useState(false);
 
@@ -43,7 +43,7 @@ export function DailyCheckIn({
     setMood(existingLog?.mood ?? 'none');
     setEnergy(existingLog?.energy ?? 3);
     setSleepHours(existingLog?.sleepHours ?? 7.5);
-    setWaterMl(existingLog?.waterMl ?? 1000);
+    setWaterMl(existingLog?.waterMl ?? 0);
     setNotes(existingLog?.notes ?? '');
     setJustSaved(false);
   }, [date, existingLog]);
