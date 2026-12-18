@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiUrl } from '../lib/apiBase';
+import { useBackHandler } from '../lib/backHandler';
 import { addDays, parseIsoDate } from '../lib/cycleMath';
 import {
   buildPersonalizedDailyMealPlan,
@@ -55,6 +56,7 @@ interface NutritionViewProps {
   onDeleteMeal: (id: string) => Promise<void>;
   onUpdateProfile: (patch: Partial<UserProfile>) => Promise<void>;
   onSelectProgram: (program: NutritionProgram) => void;
+  onStopProgram?: () => void;
   onOpenPeriodsPromo: () => void;
   onOpenPregnancyPromo: () => void;
   onNotify: (msg: string) => void;
@@ -114,6 +116,7 @@ export function NutritionView({
   onAddMeal,
   onDeleteMeal,
   onSelectProgram,
+  onStopProgram,
   onOpenPeriodsPromo,
   onOpenPregnancyPromo,
   onNotify,
@@ -150,6 +153,18 @@ export function NutritionView({
   const [aiMeals, setAiMeals] = useState<PlannedMealRecipe[] | null>(null);
   const [generatingAiPlan, setGeneratingAiPlan] = useState(false);
   const [tipIndex, setTipIndex] = useState(0);
+  const [confirmDeleteMealId, setConfirmDeleteMealId] = useState<string | null>(null);
+
+  useBackHandler(logSheetOpen, () => {
+    if (logMethod !== 'menu') {
+      setLogMethod('menu');
+      setParsedDraft(null);
+      setAnalyzeError('');
+      return true;
+    }
+    setLogSheetOpen(false);
+    return true;
+  });
 
   const stripDates = useMemo(() => {
     const arr: Array<{ iso: string; dayNum: number; weekday: string; monthLabel: string }> = [];
@@ -731,34 +746,59 @@ export function NutritionView({
           </div>
         ) : (
           <div className="space-y-2">
-            {dayMeals.slice(0, 3).map((m) => (
-              <div
-                key={m.id}
-                className="rounded-2xl bg-[var(--fc-surface-muted)] border border-[var(--fc-border)] px-3.5 py-3 flex items-center justify-between gap-2.5"
-              >
-                <div className="min-w-0 space-y-0.5">
-                  <div className="text-xs font-bold text-[var(--fc-text)] truncate">{m.name}</div>
-                  <div className="flex items-center gap-2 text-[11px] font-mono tabular-nums text-[var(--fc-text-secondary)]">
-                    <span className="capitalize text-[#8357E8] dark:text-[#C4B5FD] font-sans font-semibold">
-                      {m.mealType}
-                    </span>
-                    <span>•</span>
-                    <span className="text-[var(--fc-text)] font-semibold">{m.calories} cal</span>
-                    <span>•</span>
-                    <span>P {m.proteinG}g</span>
-                    <span>C {m.carbsG}g</span>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void onDeleteMeal(m.id)}
-                  aria-label={`Delete ${m.name}`}
-                  className="w-8 h-8 rounded-lg text-[var(--fc-text-secondary)] hover:text-[#E63946] flex items-center justify-center shrink-0 cursor-pointer"
+            {dayMeals.slice(0, 3).map((m) => {
+              const confirming = confirmDeleteMealId === m.id;
+              return (
+                <div
+                  key={m.id}
+                  className="rounded-2xl bg-[var(--fc-surface-muted)] border border-[var(--fc-border)] px-3.5 py-3 flex items-center justify-between gap-2.5"
                 >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              </div>
-            ))}
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="text-xs font-bold text-[var(--fc-text)] truncate">{m.name}</div>
+                    <div className="flex items-center gap-2 text-[11px] font-mono tabular-nums text-[var(--fc-text-secondary)]">
+                      <span className="capitalize text-[#8357E8] dark:text-[#C4B5FD] font-sans font-semibold">
+                        {m.mealType}
+                      </span>
+                      <span>•</span>
+                      <span className="text-[var(--fc-text)] font-semibold">{m.calories} cal</span>
+                      <span>•</span>
+                      <span>P {m.proteinG}g</span>
+                      <span>C {m.carbsG}g</span>
+                    </div>
+                  </div>
+                  {confirming ? (
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmDeleteMealId(null);
+                          void onDeleteMeal(m.id);
+                        }}
+                        className="min-h-[30px] px-2.5 rounded-lg bg-[#E63946] text-white text-[11px] font-bold cursor-pointer"
+                      >
+                        Remove
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteMealId(null)}
+                        className="min-h-[30px] px-2 rounded-lg bg-[var(--fc-surface)] text-[var(--fc-text-secondary)] text-[11px] font-semibold cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteMealId(m.id)}
+                      aria-label={`Delete ${m.name}`}
+                      className="w-8 h-8 rounded-lg text-[var(--fc-text-secondary)] hover:text-[#E63946] flex items-center justify-center shrink-0 cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
             {dayMeals.length > 3 && (
               <button
                 type="button"
@@ -887,7 +927,10 @@ export function NutritionView({
           </div>
         </div>
 
-        <div className="fc-card fc-gradient-soft rounded-[22px] p-4 space-y-1.5">
+        <div
+          key={tipIndex}
+          className="fc-card fc-gradient-soft rounded-[22px] p-4 space-y-1.5 fc-fade-in"
+        >
           <div className="flex items-center justify-between text-xs">
             <span className="font-semibold text-[#1E9E6A] dark:text-[#2BB3A3]">Nutrition Focus</span>
             <span className="font-mono tabular-nums text-[var(--fc-text-secondary)]">
@@ -993,11 +1036,11 @@ export function NutritionView({
       {logSheetOpen && (
         <div
           onClick={() => setLogSheetOpen(false)}
-          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-end sm:items-center justify-center"
+          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-end sm:items-center justify-center fc-backdrop-in"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full sm:max-w-md rounded-t-[28px] sm:rounded-[28px] fc-card p-5 pb-[calc(28px+var(--fc-safe-bottom))] sm:pb-6 space-y-5 max-h-[88dvh] overflow-y-auto no-scrollbar shadow-2xl"
+            className="w-full sm:max-w-md rounded-t-[28px] sm:rounded-[28px] fc-card p-5 pb-[calc(28px+var(--fc-safe-bottom))] sm:pb-6 space-y-5 max-h-[88dvh] overflow-y-auto no-scrollbar shadow-2xl fc-sheet-up"
           >
             {/* Unconditionally mounted file input so Scan Meal can open picker synchronously in the user's tap gesture */}
             <input
@@ -1257,6 +1300,14 @@ export function NutritionView({
             onSelectProgram(program);
             onNotify('Plan started successfully');
           }}
+          onStopProgram={
+            onStopProgram
+              ? () => {
+                  onStopProgram();
+                  onNotify('Returned to standard cycle-synced plan');
+                }
+              : undefined
+          }
           onClose={() => setProgramsOverlay({ open: false, programId: null })}
         />
       )}

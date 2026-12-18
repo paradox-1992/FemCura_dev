@@ -48,7 +48,7 @@ export function syncSafeAreaInsets(): void {
   if (envBottom > 0) {
     root.style.setProperty('--fc-safe-bottom', `${Math.ceil(envBottom)}px`);
   } else if (isCapAndroid) {
-    root.style.setProperty('--fc-safe-bottom', '16px');
+    root.style.setProperty('--fc-safe-bottom', '8px');
   } else {
     root.style.setProperty('--fc-safe-bottom', '0px');
   }

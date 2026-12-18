@@ -15,6 +15,7 @@ import {
 import { DAILY_TIPS_BY_PHASE } from '../data/dailyTips';
 import { INSIGHTS_LIBRARY } from '../data/insightsLibrary';
 import { PREGNANCY_TIPS } from '../data/pregnancyWeeks';
+import { useBackHandler } from '../lib/backHandler';
 import { FEMCURA_MEDIA } from '../lib/femcuraMedia';
 import { FITNESS_NOTIFY_KEY } from '../lib/localStore';
 import { ArticleCoverArt } from './ArticleCoverArt';
@@ -91,6 +92,8 @@ export function HomeDashboardView({
     }
   });
   const [revealHealthModal, setRevealHealthModal] = useState(false);
+
+  useBackHandler(revealHealthModal, () => setRevealHealthModal(false));
 
   const calExceeded = dayNutrition.calories > profile.calorieGoal;
   const calPct = Math.min(100, Math.round((dayNutrition.calories / Math.max(1, profile.calorieGoal)) * 100));
@@ -372,7 +375,10 @@ export function HomeDashboardView({
               </span>
             </div>
           </div>
-          <div className="p-5 space-y-1.5">
+          <div
+            key={`${isPregnancy ? 'p' : cyclePhase.id}-${tipIndex}`}
+            className="p-5 space-y-1.5 fc-fade-in"
+          >
             <h3 className="font-display text-xl text-[var(--fc-text)] leading-snug line-clamp-2">
               {activeTip.title}
             </h3>
@@ -417,7 +423,10 @@ export function HomeDashboardView({
           })}
         </div>
 
-        <div className="flex gap-3 overflow-x-auto no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0 sm:grid sm:grid-cols-2 lg:grid-cols-4 snap-x snap-mandatory pb-1">
+        <div
+          key={selectedChip}
+          className="flex gap-3 overflow-x-auto no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0 sm:grid sm:grid-cols-2 lg:grid-cols-4 snap-x snap-mandatory pb-1 fc-fade-in"
+        >
           {chipArticles.map((article) => (
             <button
               key={article.id}
@@ -493,9 +502,9 @@ export function HomeDashboardView({
           onClick={(e) => {
             if (e.target === e.currentTarget) setRevealHealthModal(false);
           }}
-          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center"
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center fc-backdrop-in"
         >
-          <div className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-[var(--fc-surface)] border-t sm:border border-[var(--fc-border)] p-5 pb-[calc(28px+var(--fc-safe-bottom))] sm:pb-7 space-y-5 shadow-2xl">
+          <div className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-[var(--fc-surface)] border-t sm:border border-[var(--fc-border)] p-5 pb-[calc(28px+var(--fc-safe-bottom))] sm:pb-7 space-y-5 shadow-2xl fc-sheet-up">
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3">
                 <FemVerseLogo size={38} />

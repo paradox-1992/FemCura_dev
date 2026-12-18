@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { ArrowLeft, Calendar, FileText, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { useBackHandler } from '../lib/backHandler';
 import { formatReadableDate, isValidIsoDate } from '../lib/cycleMath';
+import { useSmoothClose } from '../lib/useSmoothClose';
 import type { MedicalReportRecord } from '../types';
 
 interface MyReportsViewProps {
@@ -34,6 +36,20 @@ export function MyReportsView({
   const [category, setCategory] = useState<MedicalReportRecord['category']>('Ultrasound');
   const [date, setDate] = useState(defaultDate);
   const [notes, setNotes] = useState('');
+  const [pendingDeleteReport, setPendingDeleteReport] = useState<MedicalReportRecord | null>(null);
+  const { isClosing, triggerClose } = useSmoothClose(onClose, 195);
+
+  useBackHandler(true, () => {
+    if (pendingDeleteReport) {
+      setPendingDeleteReport(null);
+      return;
+    }
+    if (showForm) {
+      setShowForm(false);
+      return;
+    }
+    triggerClose();
+  });
 
   function openNewForm() {
     setEditingId(null);
@@ -77,11 +93,15 @@ export function MyReportsView({
   }
 
   return (
-    <div className="fixed inset-0 z-[55] bg-[var(--fc-bg)] flex flex-col">
+    <div
+      className={`fixed inset-0 z-[55] bg-[var(--fc-bg)] flex flex-col ${
+        isClosing ? 'fc-page-exit-down' : 'fc-page-rise'
+      }`}
+    >
       <header className="fc-header-bar px-4 border-b border-[var(--fc-border)] flex items-center justify-between shrink-0 bg-[var(--fc-surface)]">
         <button
           type="button"
-          onClick={onClose}
+          onClick={triggerClose}
           aria-label="Back"
           className="min-h-[44px] min-w-[44px] -ml-2 flex items-center justify-center text-[var(--fc-text)] rounded-xl cursor-pointer"
         >
@@ -161,7 +181,7 @@ export function MyReportsView({
                   )}
                   <button
                     type="button"
-                    onClick={() => onDeleteReport(rep.id)}
+                    onClick={() => setPendingDeleteReport(rep)}
                     aria-label={`Delete ${rep.title}`}
                     className="w-9 h-9 rounded-xl text-[var(--fc-text-secondary)] hover:text-[#E63946] hover:bg-[#E63946]/10 flex items-center justify-center cursor-pointer"
                   >
@@ -177,12 +197,12 @@ export function MyReportsView({
       {showForm && (
         <div
           onClick={() => setShowForm(false)}
-          className="fixed inset-0 z-[60] bg-black/65 backdrop-blur-xs flex items-end sm:items-center justify-center"
+          className="fixed inset-0 z-[60] bg-black/65 backdrop-blur-xs flex items-end sm:items-center justify-center fc-backdrop-in"
         >
           <form
             onClick={(e) => e.stopPropagation()}
             onSubmit={handleSubmit}
-            className="w-full sm:max-w-md rounded-t-[28px] sm:rounded-[28px] fc-card p-5 pb-[calc(24px+var(--fc-safe-bottom))] sm:p-6 space-y-4 shadow-2xl"
+            className="w-full sm:max-w-md rounded-t-[28px] sm:rounded-[28px] fc-card p-5 pb-[calc(24px+var(--fc-safe-bottom))] sm:p-6 space-y-4 shadow-2xl fc-sheet-up"
           >
             <div className="flex items-center justify-between">
               <h2 className="font-display text-lg font-medium text-[var(--fc-text)]">
@@ -285,6 +305,48 @@ export function MyReportsView({
               {editingId ? 'Save Changes' : 'Save Report'}
             </button>
           </form>
+        </div>
+      )}
+
+      {pendingDeleteReport && (
+        <div
+          onClick={() => setPendingDeleteReport(null)}
+          className="fixed inset-0 z-[65] bg-black/65 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 fc-backdrop-in"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-sm rounded-t-[28px] sm:rounded-[28px] fc-card p-5 pb-[calc(24px+var(--fc-safe-bottom))] sm:p-6 space-y-4 shadow-2xl fc-sheet-up"
+          >
+            <div className="space-y-1.5">
+              <h2 className="font-display text-xl font-medium text-[var(--fc-text)]">
+                Delete report?
+              </h2>
+              <p className="text-xs text-[var(--fc-text-secondary)] leading-relaxed">
+                Are you sure you want to permanently remove{' '}
+                <strong className="text-[var(--fc-text)]">{pendingDeleteReport.title}</strong>?
+                This cannot be undone.
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setPendingDeleteReport(null)}
+                className="min-h-[44px] rounded-full bg-[var(--fc-surface-muted)] border border-[var(--fc-border)] text-xs font-semibold text-[var(--fc-text)] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onDeleteReport(pendingDeleteReport.id);
+                  setPendingDeleteReport(null);
+                }}
+                className="min-h-[44px] rounded-full bg-[#E63946] hover:bg-[#cf2f3b] text-white text-xs font-semibold cursor-pointer"
+              >
+                Delete
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

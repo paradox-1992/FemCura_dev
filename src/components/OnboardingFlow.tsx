@@ -5,6 +5,7 @@ import { GoogleSignInButton } from './GoogleSignInButton';
 import { HorizontalRulerPicker } from './HorizontalRulerPicker';
 import { NutritionPlanProgressScreen } from './NutritionPlanProgressScreen';
 import { HorizontalNumberWheel, VerticalNumberWheel } from './OnboardingWheelPickers';
+import { useBackHandler } from '../lib/backHandler';
 import { addDays, parseIsoDate, toIsoDate } from '../lib/cycleMath';
 import { FEMCURA_MEDIA } from '../lib/femcuraMedia';
 import {
@@ -267,11 +268,17 @@ export function OnboardingFlow({
   // Pregnancy path: 21 = Due Date Method, 22 = Pregnancy Date Calendar (with 7-day validation), 6 = Creating Plan
   // Nutrition path: 11..17 = Questions & Rulers, 18 = Nutrition Plan Progress
   const [step, setStep] = useState<number>(0);
+  const [stepDir, setStepDir] = useState<'forward' | 'backward'>('forward');
   const [splashProgress, setSplashProgress] = useState<number>(15);
   const [welcomeLoading, setWelcomeLoading] = useState(false);
   const [welcomeLegalModal, setWelcomeLegalModal] = useState<'terms' | 'privacy' | null>(null);
   const [localLoginPending, setLocalLoginPending] = useState(false);
   const isLoggingIn = externalLoginPending || localLoginPending;
+
+  const goToStep = useCallback((nextStep: number, dir: 'forward' | 'backward' = 'forward') => {
+    setStepDir(dir);
+    setStep(nextStep);
+  }, []);
 
   const [selectedGoal, setSelectedGoal] = useState<OnboardingGoal | null>(null);
   const [firstName, setFirstName] = useState<string>('');
@@ -553,18 +560,46 @@ export function OnboardingFlow({
   }
 
   function handleBack() {
-    if (step === 2) {
-      setStep(1);
+    if (step === 1) {
+      goToStep(99, 'backward');
+    } else if (step === 2) {
+      goToStep(1, 'backward');
     } else if (step === 11 || step === 21) {
-      setStep(2);
+      goToStep(2, 'backward');
     } else if (step === 22) {
-      setStep(21);
+      goToStep(21, 'backward');
     } else if (step >= 12 && step <= 17) {
-      setStep(step - 1);
+      goToStep(step - 1, 'backward');
     } else if (step >= 3 && step <= 5) {
-      setStep(step - 1);
+      goToStep(step - 1, 'backward');
     }
   }
+
+  const canHardwareBackInOnboarding =
+    Boolean(welcomeLegalModal) ||
+    showCustomConditionModal ||
+    showNotifPrompt ||
+    step === 1 ||
+    (step >= 2 && step <= 5) ||
+    (step >= 11 && step <= 17) ||
+    step === 21 ||
+    step === 22;
+
+  useBackHandler(canHardwareBackInOnboarding, () => {
+    if (welcomeLegalModal) {
+      setWelcomeLegalModal(null);
+      return;
+    }
+    if (showCustomConditionModal) {
+      setShowCustomConditionModal(false);
+      return;
+    }
+    if (showNotifPrompt) {
+      handleNotificationChoice(false);
+      return;
+    }
+    handleBack();
+  });
 
   const formattedSelectedDate = useMemo(() => {
     const dt = parseIsoDate(lastPeriodDate);
@@ -614,7 +649,7 @@ export function OnboardingFlow({
   // STEP 99: Welcome / Landing Screen
   if (step === 99) {
     return (
-      <div className="min-h-dvh bg-[var(--fc-bg)] text-[var(--fc-text)] flex flex-col items-center justify-center sm:px-4 sm:py-8">
+      <div className="min-h-dvh bg-[var(--fc-bg)] text-[var(--fc-text)] flex flex-col items-center justify-center sm:px-4 sm:py-8 fc-fade-in">
         <div className="w-full sm:max-w-md min-h-dvh sm:min-h-[700px] sm:rounded-[32px] sm:border sm:border-[var(--fc-border)] shadow-2xl flex flex-col justify-between p-6 pb-[calc(32px+var(--fc-safe-bottom))] relative overflow-hidden bg-[#17102B]">
           {/* Editorial Sunlit Hero Photo Background */}
           <img
@@ -674,7 +709,7 @@ export function OnboardingFlow({
                 setWelcomeLoading(true);
                 window.setTimeout(() => {
                   setWelcomeLoading(false);
-                  setStep(1);
+                  goToStep(1, 'forward');
                 }, 420);
               }}
               className="fc-btn-primary w-full min-h-[54px] text-base font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
@@ -689,7 +724,7 @@ export function OnboardingFlow({
               label="Continue with Google"
               onClick={async () => {
                 if (!onLoginExisting) {
-                  setStep(1);
+                  goToStep(1, 'forward');
                   return;
                 }
                 setLocalLoginPending(true);
@@ -732,11 +767,11 @@ export function OnboardingFlow({
         {welcomeLegalModal && (
           <div
             onClick={() => setWelcomeLegalModal(null)}
-            className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-end sm:items-center justify-center p-4 pb-[calc(16px+var(--fc-safe-bottom))]"
+            className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-end sm:items-center justify-center p-4 pb-[calc(16px+var(--fc-safe-bottom))] fc-backdrop-in"
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-md fc-card rounded-[28px] p-5 space-y-4 shadow-2xl"
+              className="w-full max-w-md fc-card rounded-[28px] p-5 space-y-4 shadow-2xl fc-sheet-up"
             >
               <div className="flex items-center justify-between">
                 <h2 className="font-display text-lg font-medium text-[var(--fc-text)]">
@@ -810,7 +845,7 @@ export function OnboardingFlow({
             {isNutritionStep ? (
               <button
                 type="button"
-                onClick={() => setStep((s) => (s < 17 ? s + 1 : 18))}
+                onClick={() => goToStep(step < 17 ? step + 1 : 18, 'forward')}
                 className="text-xs font-semibold text-[var(--fc-text-secondary)] hover:text-[var(--fc-text)] min-h-[40px] px-2 cursor-pointer"
               >
                 Skip
@@ -827,6 +862,12 @@ export function OnboardingFlow({
           </div>
         )}
 
+        <div
+          key={`onboarding-step-${step}`}
+          className={`flex-1 flex flex-col min-h-0 ${
+            stepDir === 'backward' ? 'fc-page-backward' : 'fc-page-forward'
+          }`}
+        >
         {/* STEP 1: Goal Selection */}
         {step === 1 && (
           <div className="flex-1 flex flex-col justify-between space-y-5 overflow-y-auto no-scrollbar">
@@ -886,7 +927,7 @@ export function OnboardingFlow({
               <button
                 type="button"
                 disabled={!selectedGoal}
-                onClick={() => setStep(2)}
+                onClick={() => goToStep(2, 'forward')}
                 className={`w-full min-h-[50px] rounded-full text-sm font-semibold transition-all ${
                   selectedGoal
                     ? 'fc-btn-primary cursor-pointer'
@@ -953,11 +994,11 @@ export function OnboardingFlow({
               type="button"
               onClick={() => {
                 if (selectedGoal === 'nutrition') {
-                  setStep(11);
+                  goToStep(11, 'forward');
                 } else if (selectedGoal === 'pregnancy') {
-                  setStep(21);
+                  goToStep(21, 'forward');
                 } else {
-                  setStep(3);
+                  goToStep(3, 'forward');
                 }
               }}
               className="fc-btn-primary w-full min-h-[50px] text-sm font-semibold cursor-pointer shrink-0"
@@ -1017,7 +1058,7 @@ export function OnboardingFlow({
 
             <button
               type="button"
-              onClick={() => setStep(22)}
+              onClick={() => goToStep(22, 'forward')}
               className="fc-btn-primary w-full min-h-[50px] text-sm font-semibold cursor-pointer"
             >
               Next
@@ -1119,7 +1160,7 @@ export function OnboardingFlow({
             <button
               type="button"
               disabled={!pregPickedDate}
-              onClick={() => setStep(6)}
+              onClick={() => goToStep(6, 'forward')}
               className={`w-full min-h-[50px] rounded-full text-sm font-semibold transition-all shrink-0 ${
                 pregPickedDate
                   ? 'fc-btn-primary cursor-pointer'
@@ -1172,7 +1213,7 @@ export function OnboardingFlow({
 
             <button
               type="button"
-              onClick={() => setStep(12)}
+              onClick={() => goToStep(12, 'forward')}
               className="fc-btn-primary w-full min-h-[50px] text-sm font-semibold cursor-pointer shrink-0"
             >
               Next
@@ -1219,7 +1260,7 @@ export function OnboardingFlow({
 
             <button
               type="button"
-              onClick={() => setStep(13)}
+              onClick={() => goToStep(13, 'forward')}
               className="fc-btn-primary w-full min-h-[50px] text-sm font-semibold cursor-pointer shrink-0"
             >
               Next
@@ -1273,7 +1314,7 @@ export function OnboardingFlow({
 
             <button
               type="button"
-              onClick={() => setStep(14)}
+              onClick={() => goToStep(14, 'forward')}
               className="fc-btn-primary w-full min-h-[50px] text-sm font-semibold cursor-pointer shrink-0"
             >
               Next
@@ -1324,7 +1365,7 @@ export function OnboardingFlow({
 
             <button
               type="button"
-              onClick={() => setStep(15)}
+              onClick={() => goToStep(15, 'forward')}
               className="fc-btn-primary w-full min-h-[50px] text-sm font-semibold cursor-pointer shrink-0"
             >
               Next
@@ -1412,7 +1453,7 @@ export function OnboardingFlow({
 
             <button
               type="button"
-              onClick={() => setStep(16)}
+              onClick={() => goToStep(16, 'forward')}
               className="fc-btn-primary w-full min-h-[50px] text-sm font-semibold cursor-pointer shrink-0"
             >
               Next
@@ -1442,7 +1483,7 @@ export function OnboardingFlow({
 
             <button
               type="button"
-              onClick={() => setStep(17)}
+              onClick={() => goToStep(17, 'forward')}
               className="fc-btn-primary w-full min-h-[50px] text-sm font-semibold cursor-pointer"
             >
               Next
@@ -1472,7 +1513,7 @@ export function OnboardingFlow({
 
             <button
               type="button"
-              onClick={() => setStep(18)}
+              onClick={() => goToStep(18, 'forward')}
               className="fc-btn-primary w-full min-h-[50px] text-sm font-semibold cursor-pointer"
             >
               Build My Plan
@@ -1568,7 +1609,7 @@ export function OnboardingFlow({
             <button
               type="button"
               disabled={!dateTouched}
-              onClick={() => setStep(4)}
+              onClick={() => goToStep(4, 'forward')}
               className={`w-full min-h-[50px] rounded-full text-sm font-semibold transition-all shrink-0 ${
                 dateTouched
                   ? 'fc-btn-primary cursor-pointer'
@@ -1606,7 +1647,7 @@ export function OnboardingFlow({
             <div className="space-y-2">
               <button
                 type="button"
-                onClick={() => setStep(5)}
+                onClick={() => goToStep(5, 'forward')}
                 className="fc-btn-primary w-full min-h-[50px] text-sm font-semibold cursor-pointer"
               >
                 Next
@@ -1615,7 +1656,7 @@ export function OnboardingFlow({
                 type="button"
                 onClick={() => {
                   setPeriodLength(5);
-                  setStep(5);
+                  goToStep(5, 'forward');
                 }}
                 className="w-full min-h-[42px] text-xs font-semibold text-[var(--fc-text-secondary)] hover:text-[var(--fc-text)] cursor-pointer"
               >
@@ -1650,7 +1691,7 @@ export function OnboardingFlow({
             <div className="space-y-2">
               <button
                 type="button"
-                onClick={() => setStep(6)}
+                onClick={() => goToStep(6, 'forward')}
                 className="fc-btn-primary w-full min-h-[50px] text-sm font-semibold cursor-pointer"
               >
                 Next
@@ -1659,7 +1700,7 @@ export function OnboardingFlow({
                 type="button"
                 onClick={() => {
                   setCycleLength(28);
-                  setStep(6);
+                  goToStep(6, 'forward');
                 }}
                 className="w-full min-h-[42px] text-xs font-semibold text-[var(--fc-text-secondary)] hover:text-[var(--fc-text)] cursor-pointer"
               >
@@ -1719,11 +1760,12 @@ export function OnboardingFlow({
             </div>
           </div>
         )}
+        </div>
 
         {/* Notification Permission Dialog */}
         {showNotifPrompt && (
-          <div className="fixed inset-0 z-[60] bg-black/65 backdrop-blur-xs flex items-end sm:items-center justify-center p-4 sm:p-5">
-            <div className="w-full max-w-sm fc-card rounded-[28px] p-6 text-center space-y-5 shadow-2xl">
+          <div className="fixed inset-0 z-[60] bg-black/65 backdrop-blur-xs flex items-end sm:items-center justify-center p-4 pb-[calc(16px+var(--fc-safe-bottom))] sm:p-5 fc-backdrop-in">
+            <div className="w-full max-w-sm fc-card rounded-[28px] p-6 text-center space-y-5 shadow-2xl fc-sheet-up">
               <div className="w-12 h-12 rounded-2xl bg-[#8357E8]/12 text-[#8357E8] dark:text-[#C4B5FD] flex items-center justify-center mx-auto">
                 <Bell className="w-5 h-5" />
               </div>
@@ -1754,11 +1796,11 @@ export function OnboardingFlow({
         {showCustomConditionModal && (
           <div
             onClick={() => setShowCustomConditionModal(false)}
-            className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-end sm:items-center justify-center p-4 pb-[calc(16px+var(--fc-safe-bottom))]"
+            className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-end sm:items-center justify-center p-4 pb-[calc(16px+var(--fc-safe-bottom))] fc-backdrop-in"
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-sm fc-card rounded-[28px] p-5 space-y-4 shadow-2xl"
+              className="w-full max-w-sm fc-card rounded-[28px] p-5 space-y-4 shadow-2xl fc-sheet-up"
             >
               <div className="flex items-center justify-between">
                 <h2 className="font-display text-lg font-medium text-[var(--fc-text)]">

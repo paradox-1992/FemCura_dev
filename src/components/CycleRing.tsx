@@ -6,6 +6,7 @@ interface CycleRingProps {
   cycleLength: number;
   periodLength: number;
   pregnancy: PregnancyStageInfo;
+  logButtonLabel?: string;
   onLogPeriodToday: () => void;
 }
 
@@ -22,6 +23,7 @@ export function CycleRing({
   cycleLength,
   periodLength,
   pregnancy,
+  logButtonLabel = 'Log Period Start',
   onLogPeriodToday,
 }: CycleRingProps) {
   const size = 240;
@@ -233,7 +235,7 @@ export function CycleRing({
         onClick={onLogPeriodToday}
         className="mt-4 w-full min-h-[48px] px-4 py-2.5 text-sm fc-btn-primary whitespace-nowrap shrink-0 cursor-pointer"
       >
-        Log Period Start
+        {logButtonLabel}
       </button>
     </div>
   );

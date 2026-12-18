@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, BookOpen, Clock, MessageCircleHeart, Sparkles } from 'lucide-react';
 import {
   INSIGHT_CATEGORIES,
@@ -6,6 +6,7 @@ import {
   NUTRITION_INSIGHT_CATEGORIES,
   PREGNANCY_INSIGHT_CATEGORIES,
 } from '../data/insightsLibrary';
+import { useBackHandler } from '../lib/backHandler';
 import { ArticleCoverArt } from './ArticleCoverArt';
 import type { InsightArticle, TrackingMode } from '../types';
 
@@ -25,15 +26,54 @@ export function InsightsView({
   const [segment, setSegment] = useState<'forYou' | 'mode' | 'nutrition'>(
     trackingMode === 'pregnancy' ? 'mode' : 'forYou',
   );
+  const [segmentDir, setSegmentDir] = useState<'forward' | 'backward' | 'rise'>('rise');
+
+  const segmentOrder: Record<'forYou' | 'mode' | 'nutrition', number> = {
+    forYou: 0,
+    mode: 1,
+    nutrition: 2,
+  };
+
+  function handleSelectSegment(next: 'forYou' | 'mode' | 'nutrition') {
+    if (next === segment) return;
+    setSegmentDir(segmentOrder[next] > segmentOrder[segment] ? 'forward' : 'backward');
+    setSegment(next);
+  }
 
   useEffect(() => {
+    setSegmentDir('rise');
     setSegment(trackingMode === 'pregnancy' ? 'mode' : 'forYou');
   }, [trackingMode]);
+
+  const [closingArticle, setClosingArticle] = useState(false);
+  const closeTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setClosingArticle(false);
+    return () => {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+    };
+  }, [selectedArticleId]);
 
   const activeArticle: InsightArticle | undefined = useMemo(
     () => INSIGHTS_LIBRARY.find((a) => a.id === selectedArticleId),
     [selectedArticleId],
   );
+
+  function triggerCloseArticle() {
+    if (closingArticle) return;
+    setClosingArticle(true);
+    closeTimerRef.current = window.setTimeout(() => {
+      closeTimerRef.current = null;
+      setClosingArticle(false);
+      onSelectArticle(null);
+    }, 185);
+  }
+
+  useBackHandler(Boolean(activeArticle), triggerCloseArticle);
 
   const groupedCategories = useMemo(() => {
     const isPregnancy = trackingMode === 'pregnancy';
@@ -76,11 +116,16 @@ export function InsightsView({
   // Full Article Reader Screen
   if (activeArticle) {
     return (
-      <article className="max-w-3xl mx-auto space-y-6 pb-8">
+      <article
+        key={activeArticle.id}
+        className={`max-w-3xl mx-auto space-y-6 pb-8 ${
+          closingArticle ? 'fc-page-exit-right' : 'fc-page-forward'
+        }`}
+      >
         <div className="flex items-center justify-between gap-3">
           <button
             type="button"
-            onClick={() => onSelectArticle(null)}
+            onClick={triggerCloseArticle}
             className="min-h-[44px] px-3 -ml-2 inline-flex items-center gap-2 text-sm font-semibold text-[var(--fc-text)] hover:text-[#8357E8] rounded-xl cursor-pointer transition-colors"
           >
             <ArrowLeft className="w-5 h-5" />
@@ -169,49 +214,58 @@ export function InsightsView({
     );
   }
 
+  const segmentTabs: Array<{ id: 'forYou' | 'mode' | 'nutrition'; label: string }> = [
+    { id: 'forYou', label: 'For You' },
+    { id: 'mode', label: trackingMode === 'pregnancy' ? 'Pregnancy' : 'Periods' },
+    { id: 'nutrition', label: 'Nutrition' },
+  ];
+  const activeSegmentIdx = Math.max(0, segmentTabs.findIndex((t) => t.id === segment));
+
   return (
     <div className="space-y-6 pb-4">
       {/* Segmented Switch: For You | Periods/Pregnancy | Nutrition */}
       <div className="max-w-md mx-auto">
-        <div className="grid grid-cols-3 p-1 rounded-full bg-[var(--fc-surface)] border border-[var(--fc-border)] shadow-sm">
-          <button
-            type="button"
-            onClick={() => setSegment('forYou')}
-            className={`min-h-[40px] rounded-full text-xs sm:text-sm font-semibold transition-all cursor-pointer ${
-              segment === 'forYou'
-                ? 'fc-gradient text-white shadow-sm'
-                : 'text-[var(--fc-text-secondary)] hover:text-[var(--fc-text)]'
-            }`}
-          >
-            For You
-          </button>
-          <button
-            type="button"
-            onClick={() => setSegment('mode')}
-            className={`min-h-[40px] rounded-full text-xs sm:text-sm font-semibold transition-all cursor-pointer ${
-              segment === 'mode'
-                ? 'fc-gradient text-white shadow-sm'
-                : 'text-[var(--fc-text-secondary)] hover:text-[var(--fc-text)]'
-            }`}
-          >
-            {trackingMode === 'pregnancy' ? 'Pregnancy' : 'Periods'}
-          </button>
-          <button
-            type="button"
-            onClick={() => setSegment('nutrition')}
-            className={`min-h-[40px] rounded-full text-xs sm:text-sm font-semibold transition-all cursor-pointer ${
-              segment === 'nutrition'
-                ? 'fc-gradient text-white shadow-sm'
-                : 'text-[var(--fc-text-secondary)] hover:text-[var(--fc-text)]'
-            }`}
-          >
-            Nutrition
-          </button>
+        <div className="p-1 rounded-full bg-[var(--fc-surface)] border border-[var(--fc-border)] shadow-sm">
+          <div className="relative grid grid-cols-3">
+            {/* GPU-accelerated sliding highlight pill */}
+            <div
+              aria-hidden="true"
+              className="absolute inset-y-0 left-0 w-1/3 rounded-full fc-gradient shadow-sm pointer-events-none will-change-transform transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+              style={{ transform: `translate3d(${activeSegmentIdx * 100}%, 0, 0)` }}
+            />
+            {segmentTabs.map((tab) => {
+              const active = segment === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => handleSelectSegment(tab.id)}
+                  aria-pressed={active}
+                  className={`relative z-10 min-h-[40px] rounded-full text-xs sm:text-sm font-semibold transition-colors duration-200 cursor-pointer select-none ${
+                    active
+                      ? 'text-white'
+                      : 'text-[var(--fc-text-secondary)] hover:text-[var(--fc-text)]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 
-      {/* Category Carousels */}
-      <div className="space-y-7">
+      {/* Category Carousels with directional transition */}
+      <div
+        key={segment}
+        className={`space-y-7 ${
+          segmentDir === 'forward'
+            ? 'fc-page-forward'
+            : segmentDir === 'backward'
+              ? 'fc-page-backward'
+              : 'fc-page-rise'
+        }`}
+      >
         {groupedCategories.map(({ category, items }) => (
           <section key={category} className="space-y-3">
             <div className="flex items-center justify-between px-0.5">
@@ -228,7 +282,10 @@ export function InsightsView({
                 <button
                   key={article.id}
                   type="button"
-                  onClick={() => onSelectArticle(article.id)}
+                  onClick={() => {
+                    window.scrollTo({ top: 0, behavior: 'auto' });
+                    onSelectArticle(article.id);
+                  }}
                   className="snap-start shrink-0 w-[170px] sm:w-auto text-left fc-card rounded-[20px] overflow-hidden hover:border-[#8357E8]/50 transition-all flex flex-col cursor-pointer group"
                 >
                   <ArticleCoverArt

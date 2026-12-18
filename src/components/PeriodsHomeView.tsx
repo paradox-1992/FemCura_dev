@@ -117,7 +117,7 @@ export function PeriodsHomeView({
   const [showFullCheckIn, setShowFullCheckIn] = useState(initialOpenCheckIn);
   const [showInsightTip, setShowInsightTip] = useState(true);
   const stripRef = useRef<HTMLDivElement>(null);
-  const todayBtnRef = useRef<HTMLButtonElement>(null);
+  const hasCenteredRef = useRef(false);
   const checkInAnchorRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -130,12 +130,16 @@ export function PeriodsHomeView({
   }, [initialOpenCheckIn]);
 
   useEffect(() => {
-    todayBtnRef.current?.scrollIntoView({
-      behavior: 'auto',
+    const activeBtn = stripRef.current?.querySelector<HTMLElement>(
+      `[data-iso="${selectedDate}"]`,
+    );
+    activeBtn?.scrollIntoView({
+      behavior: hasCenteredRef.current ? 'smooth' : 'auto',
       inline: 'center',
       block: 'nearest',
     });
-  }, []);
+    hasCenteredRef.current = true;
+  }, [selectedDate]);
 
   const dateStrip = useMemo(() => {
     return Array.from({ length: 29 }, (_, i) => {
@@ -284,39 +288,59 @@ export function PeriodsHomeView({
       {/* Main Column */}
       <div className="lg:col-span-8 space-y-5 min-w-0">
         {/* Multi-Week Scrollable Date Strip */}
-        <div
-          ref={stripRef}
-          className="flex gap-2 overflow-x-auto no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0 py-0.5 snap-x"
-        >
-          {dateStrip.map((d) => {
-            const isSelected = d.iso === selectedDate;
-            return (
+        <div className="space-y-1.5">
+          {selectedDate !== todayIso && (
+            <div className="flex items-center justify-between text-xs px-0.5">
+              <span className="text-[var(--fc-text-secondary)]">
+                Viewing{' '}
+                <strong className="text-[var(--fc-text)]">
+                  {formatShortMonthDay(selectedDate)}
+                </strong>
+                {selectedDate > todayIso ? ' (Forecast)' : ''}
+              </span>
               <button
-                key={d.iso}
-                ref={d.isToday ? todayBtnRef : undefined}
                 type="button"
-                onClick={() => onSelectDate(d.iso)}
-                className={`snap-center shrink-0 w-[52px] sm:w-[56px] min-h-[68px] py-2 px-1 rounded-2xl flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
-                  isSelected
-                    ? 'fc-gradient text-white shadow-md shadow-[#8357E8]/25'
-                    : d.isToday
-                      ? 'bg-[#8357E8]/10 border border-[#8357E8]/45 text-[#8357E8] dark:text-[#C4B5FD]'
-                      : 'bg-[var(--fc-surface)] border border-[var(--fc-border)] text-[var(--fc-text-secondary)] hover:border-[#8357E8]/40'
-                }`}
+                onClick={() => onSelectDate(todayIso)}
+                className="font-semibold text-[#8357E8] dark:text-[#C4B5FD] hover:underline cursor-pointer"
               >
-                <span className="text-[11px] font-semibold leading-none">
-                  {d.isToday ? 'Today' : d.dow}
-                </span>
-                <span
-                  className={`text-sm font-mono tabular-nums font-bold ${
-                    isSelected ? 'text-white' : 'text-[var(--fc-text)]'
+                Back to Today
+              </button>
+            </div>
+          )}
+          <div
+            ref={stripRef}
+            className="flex gap-2 overflow-x-auto no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0 py-0.5 snap-x"
+          >
+            {dateStrip.map((d) => {
+              const isSelected = d.iso === selectedDate;
+              return (
+                <button
+                  key={d.iso}
+                  data-iso={d.iso}
+                  type="button"
+                  onClick={() => onSelectDate(d.iso)}
+                  className={`snap-center shrink-0 w-[52px] sm:w-[56px] min-h-[68px] py-2 px-1 rounded-2xl flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
+                    isSelected
+                      ? 'fc-gradient text-white shadow-md shadow-[#8357E8]/25'
+                      : d.isToday
+                        ? 'bg-[#8357E8]/10 border border-[#8357E8]/45 text-[#8357E8] dark:text-[#C4B5FD]'
+                        : 'bg-[var(--fc-surface)] border border-[var(--fc-border)] text-[var(--fc-text-secondary)] hover:border-[#8357E8]/40'
                   }`}
                 >
-                  {d.dayNum}
-                </span>
-              </button>
-            );
-          })}
+                  <span className="text-[11px] font-semibold leading-none">
+                    {d.isToday ? 'Today' : d.dow}
+                  </span>
+                  <span
+                    className={`text-sm font-mono tabular-nums font-bold ${
+                      isSelected ? 'text-white' : 'text-[var(--fc-text)]'
+                    }`}
+                  >
+                    {d.dayNum}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {/* Phase Energy Summary Card + Mobile Cycle Ring (Matches MainScreens.kt) */}
@@ -386,7 +410,16 @@ export function PeriodsHomeView({
               cycleLength={profile.cycleLength}
               periodLength={profile.periodLength}
               pregnancy={pregnancyStage}
-              onLogPeriodToday={() => void onMarkPeriodStart(selectedDate)}
+              logButtonLabel={
+                selectedDate === todayIso
+                  ? 'Log Period Start'
+                  : selectedDate > todayIso
+                    ? 'Log Period Today'
+                    : `Log Start · ${formatShortMonthDay(selectedDate)}`
+              }
+              onLogPeriodToday={() =>
+                void onMarkPeriodStart(selectedDate > todayIso ? todayIso : selectedDate)
+              }
             />
           </div>
         </section>
@@ -470,7 +503,9 @@ export function PeriodsHomeView({
         <section ref={checkInAnchorRef} className="space-y-3 pt-0.5">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm font-bold text-[var(--fc-text)]">
-              Today’s symptoms & mood
+              {selectedDate === todayIso
+                ? 'Today’s symptoms & mood'
+                : `Symptoms & mood · ${formatShortMonthDay(selectedDate)}`}
             </h2>
             <button
               type="button"
@@ -625,7 +660,7 @@ export function PeriodsHomeView({
             </div>
           </div>
 
-          <div className="fc-card p-5 space-y-2">
+          <div key={`${cyclePhase.id}-${tipIndex}`} className="fc-card p-5 space-y-2 fc-fade-in">
             <div className="flex items-center justify-between text-xs">
               <span className="font-semibold text-[#C44B8F]">{activeTip.category}</span>
               <span className="font-mono tabular-nums text-[var(--fc-text-secondary)]">
@@ -706,7 +741,16 @@ export function PeriodsHomeView({
             cycleLength={profile.cycleLength}
             periodLength={profile.periodLength}
             pregnancy={pregnancyStage}
-            onLogPeriodToday={() => void onMarkPeriodStart(selectedDate)}
+            logButtonLabel={
+              selectedDate === todayIso
+                ? 'Log Period Start'
+                : selectedDate > todayIso
+                  ? 'Log Period Today'
+                  : `Log Start · ${formatShortMonthDay(selectedDate)}`
+            }
+            onLogPeriodToday={() =>
+              void onMarkPeriodStart(selectedDate > todayIso ? todayIso : selectedDate)
+            }
           />
         </div>
 

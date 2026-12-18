@@ -31,6 +31,7 @@ import {
   toIsoDate,
 } from './lib/cycleMath';
 import { auth, formatAuthError, signInWithGoogle, signOutUser } from './lib/firebase';
+import { dispatchBackHandler } from './lib/backHandler';
 import { initTouchDragScroll } from './lib/touchDragScroll';
 import { useThemeMode } from './lib/themeMode';
 import { FEMCURA_MEDIA } from './lib/femcuraMedia';
@@ -118,6 +119,7 @@ function FemVerseWorkspace() {
 
   const [activeTab, setActiveTab] = useState<NavTab>('home');
   const [previousTab, setPreviousTab] = useState<NavTab>('home');
+  const [navDirection, setNavDirection] = useState<'forward' | 'backward' | 'rise'>('rise');
   const [selectedDate, setSelectedDate] = useState<string>(todayIso);
   const [openCheckInOnPeriods, setOpenCheckInOnPeriods] = useState(false);
 
@@ -133,6 +135,8 @@ function FemVerseWorkspace() {
 
   const [showCycleDetail, setShowCycleDetail] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [closingSettings, setClosingSettings] = useState(false);
+  const settingsCloseTimerRef = useRef<number | null>(null);
   const [showReports, setShowReports] = useState(false);
   const [growthExplorerWeek, setGrowthExplorerWeek] = useState<number | null>(null);
   const [showRemindersSheet, setShowRemindersSheet] = useState(false);
@@ -326,10 +330,29 @@ function FemVerseWorkspace() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authReady, user]);
 
+  const TAB_ORDER: Record<NavTab, number> = {
+    home: 0,
+    periods: 1,
+    pregnancy: 1,
+    nutrition: 2,
+    chat: 3,
+    insights: 4,
+  };
+
   function navigateTo(next: NavTab) {
     if (next !== activeTab) {
+      if (next === 'chat') {
+        setNavDirection('rise');
+      } else if (TAB_ORDER[next] > TAB_ORDER[activeTab]) {
+        setNavDirection('forward');
+      } else if (TAB_ORDER[next] < TAB_ORDER[activeTab]) {
+        setNavDirection('backward');
+      } else {
+        setNavDirection('rise');
+      }
       setPreviousTab(activeTab);
       setActiveTab(next);
+      window.scrollTo({ top: 0, behavior: 'auto' });
     }
     if (next !== 'periods') {
       setOpenCheckInOnPeriods(false);
@@ -338,6 +361,36 @@ function FemVerseWorkspace() {
       setSelectedArticleId(null);
     }
   }
+
+  function openSettingsSmoothly() {
+    if (settingsCloseTimerRef.current) {
+      window.clearTimeout(settingsCloseTimerRef.current);
+      settingsCloseTimerRef.current = null;
+    }
+    setClosingSettings(false);
+    setShowSettings(true);
+  }
+
+  function closeSettingsSmoothly() {
+    if (closingSettings) return;
+    setClosingSettings(true);
+    if (settingsCloseTimerRef.current) {
+      window.clearTimeout(settingsCloseTimerRef.current);
+    }
+    settingsCloseTimerRef.current = window.setTimeout(() => {
+      settingsCloseTimerRef.current = null;
+      setShowSettings(false);
+      setClosingSettings(false);
+    }, 205);
+  }
+
+  useEffect(() => {
+    return () => {
+      if (settingsCloseTimerRef.current) {
+        window.clearTimeout(settingsCloseTimerRef.current);
+      }
+    };
+  }, []);
 
   const googleFirstName = extractGoogleFirstName(user);
   const resolvedDisplayName = !isPlaceholderName(profile.displayName)
@@ -578,6 +631,16 @@ function FemVerseWorkspace() {
     void handleUpdateProfile({ calorieGoal: targets.calories });
   }
 
+  function handleStopProgram() {
+    const nextPrefs: NutritionPreferences = {
+      ...nutritionPrefs,
+      activeProgramId: null,
+    };
+    persistNutritionPrefs(nextPrefs);
+    const targets = calculateMacroTargets(nextPrefs);
+    void handleUpdateProfile({ calorieGoal: targets.calories });
+  }
+
   async function handleChangeGoal(goal: UserGoal, dueDateIso?: string, lastCycleStart?: string) {
     setUserGoal(goal);
     if (!nutritionPrefs.healthEnabled) {
@@ -653,6 +716,10 @@ function FemVerseWorkspace() {
   }
 
   async function handleMarkPeriodStart(iso: string) {
+    if (iso > todayIso) {
+      showToast('Period start date cannot be in the future');
+      return;
+    }
     await handleUpdateProfile({ lastPeriodStart: iso, trackingMode: 'cycle' });
     const existing = dailyLogs[iso];
     await handleSaveDailyLog({
@@ -875,6 +942,9 @@ function FemVerseWorkspace() {
   // Handle Escape key & Android Capacitor hardware Back button cleanly
   useEffect(() => {
     const closeTopLayer = (): boolean => {
+      if (dispatchBackHandler()) {
+        return true;
+      }
       if (calorieExceededModal.open) {
         setCalorieExceededModal({ open: false, exceededBy: 0 });
         return true;
@@ -912,7 +982,7 @@ function FemVerseWorkspace() {
         return true;
       }
       if (showSettings) {
-        setShowSettings(false);
+        closeSettingsSmoothly();
         return true;
       }
       if (activeTab === 'insights' && selectedArticleId) {
@@ -920,7 +990,7 @@ function FemVerseWorkspace() {
         return true;
       }
       if (activeTab !== 'home') {
-        setActiveTab('home');
+        navigateTo('home');
         return true;
       }
       return false;
@@ -1090,7 +1160,7 @@ function FemVerseWorkspace() {
 
             <button
               type="button"
-              onClick={() => setShowSettings(true)}
+              onClick={openSettingsSmoothly}
               className="w-full min-h-[42px] px-3.5 rounded-2xl bg-[var(--fc-surface-muted)] border border-[var(--fc-border)] hover:border-[#8357E8]/50 text-xs font-semibold text-[var(--fc-text)] inline-flex items-center gap-2.5 cursor-pointer transition-colors"
             >
               <Settings className="w-4 h-4 text-[#C44B8F]" />
@@ -1220,7 +1290,7 @@ function FemVerseWorkspace() {
 
               <button
                 type="button"
-                onClick={() => setShowSettings(true)}
+                onClick={openSettingsSmoothly}
                 aria-label="Open Settings"
                 className="w-10 h-10 rounded-full bg-[var(--fc-surface)] border border-[var(--fc-border)] text-[var(--fc-text)] hover:bg-[var(--fc-surface-muted)] flex items-center justify-center cursor-pointer transition-colors"
               >
@@ -1232,12 +1302,22 @@ function FemVerseWorkspace() {
 
         {/* Scrollable Workspace */}
         <main
-          className={`flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 ${
+          className={`flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 overflow-x-clip ${
             activeTab === 'chat'
               ? 'pt-[calc(8px+var(--fc-safe-top))] pb-0 lg:pt-3 lg:pb-4 flex flex-col'
-              : 'pt-4 pb-[calc(112px+var(--fc-safe-bottom))] lg:pb-12'
+              : 'pt-4 pb-[calc(88px+var(--fc-safe-bottom))] lg:pb-12'
           }`}
         >
+          <div
+            key={activeTab}
+            className={`${
+              navDirection === 'forward'
+                ? 'fc-page-forward'
+                : navDirection === 'backward'
+                  ? 'fc-page-backward'
+                  : 'fc-page-rise'
+            } ${activeTab === 'chat' ? 'flex-1 flex flex-col min-h-0' : ''}`}
+          >
           {activeTab === 'home' && (
             <HomeDashboardView
               profile={effectiveProfile}
@@ -1354,6 +1434,7 @@ function FemVerseWorkspace() {
               onDeleteMeal={handleDeleteMeal}
               onUpdateProfile={handleUpdateProfile}
               onSelectProgram={handleSelectProgram}
+              onStopProgram={handleStopProgram}
               onOpenPeriodsPromo={() => {
                 if (!nutritionPrefs.healthEnabled) {
                   persistNutritionPrefs({ ...nutritionPrefs, healthEnabled: true });
@@ -1391,6 +1472,7 @@ function FemVerseWorkspace() {
               }}
             />
           )}
+          </div>
         </main>
       </div>
 
@@ -1416,6 +1498,7 @@ function FemVerseWorkspace() {
       {/* Full-Screen Settings Screen */}
       {showSettings && (
         <SettingsView
+          isClosing={closingSettings}
           user={user}
           loadingCloud={loadingCloud}
           signingIn={signingIn}
@@ -1436,13 +1519,14 @@ function FemVerseWorkspace() {
           onChangeGoal={handleChangeGoal}
           onOpenReports={() => setShowReports(true)}
           onOpenFemCuraPlus={() => {
+            setClosingSettings(false);
             setShowSettings(false);
             setShowFemCuraPlus(true);
           }}
           onReplayOnboarding={() => setShowOnboarding(true)}
           onDeleteAccountAndData={handleDeleteAccountAndData}
           onNotify={showToast}
-          onClose={() => setShowSettings(false)}
+          onClose={closeSettingsSmoothly}
         />
       )}
 
@@ -1506,11 +1590,11 @@ function FemVerseWorkspace() {
       {showRemindersSheet && (
         <div
           onClick={() => setShowRemindersSheet(false)}
-          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center"
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center fc-backdrop-in"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-[var(--fc-surface)] border-t sm:border border-[var(--fc-border)] p-5 pb-[calc(24px+var(--fc-safe-bottom))] sm:p-6 space-y-4 shadow-2xl"
+            className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-[var(--fc-surface)] border-t sm:border border-[var(--fc-border)] p-5 pb-[calc(24px+var(--fc-safe-bottom))] sm:p-6 space-y-4 shadow-2xl fc-sheet-up"
           >
             <div className="flex items-center justify-between">
               <h2 className="font-display text-xl text-[var(--fc-text)]">
@@ -1574,11 +1658,11 @@ function FemVerseWorkspace() {
       {pregnancySetupOpen && (
         <div
           onClick={() => setPregnancySetupOpen(false)}
-          className="fixed inset-0 z-[62] bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-[62] bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 fc-backdrop-in"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-[var(--fc-surface)] border-t sm:border border-[var(--fc-border)] p-5 pb-[calc(24px+var(--fc-safe-bottom))] sm:p-6 space-y-4 shadow-2xl"
+            className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-[var(--fc-surface)] border-t sm:border border-[var(--fc-border)] p-5 pb-[calc(24px+var(--fc-safe-bottom))] sm:p-6 space-y-4 shadow-2xl fc-sheet-up"
           >
             <div className="flex items-center justify-between">
               <div>
@@ -1599,37 +1683,46 @@ function FemVerseWorkspace() {
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setPregnancySetupBasis('dueDate');
-                  setPregnancySetupDate(addDays(todayIso, 140));
-                  setPregnancySetupError('');
-                }}
-                className={`min-h-[42px] rounded-2xl text-xs font-semibold border cursor-pointer transition-colors ${
-                  pregnancySetupBasis === 'dueDate'
-                    ? 'fc-gradient text-white border-transparent'
-                    : 'bg-[var(--fc-surface-muted)] border-[var(--fc-border)] text-[var(--fc-text)]'
-                }`}
-              >
-                Expected Due Date
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setPregnancySetupBasis('lmp');
-                  setPregnancySetupDate(profile.lastPeriodStart || addDays(todayIso, -56));
-                  setPregnancySetupError('');
-                }}
-                className={`min-h-[42px] rounded-2xl text-xs font-semibold border cursor-pointer transition-colors ${
-                  pregnancySetupBasis === 'lmp'
-                    ? 'fc-gradient text-white border-transparent'
-                    : 'bg-[var(--fc-surface-muted)] border-[var(--fc-border)] text-[var(--fc-text)]'
-                }`}
-              >
-                Last Period Start
-              </button>
+            <div className="p-1 rounded-full bg-[var(--fc-surface-muted)] border border-[var(--fc-border)]">
+              <div className="relative grid grid-cols-2">
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-y-0 left-0 w-1/2 rounded-full fc-gradient shadow-sm pointer-events-none will-change-transform transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                  style={{
+                    transform: `translate3d(${pregnancySetupBasis === 'dueDate' ? '0%' : '100%'}, 0, 0)`,
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPregnancySetupBasis('dueDate');
+                    setPregnancySetupDate(addDays(todayIso, 140));
+                    setPregnancySetupError('');
+                  }}
+                  className={`relative z-10 min-h-[40px] rounded-full text-xs font-semibold cursor-pointer transition-colors duration-200 ${
+                    pregnancySetupBasis === 'dueDate'
+                      ? 'text-white'
+                      : 'text-[var(--fc-text-secondary)] hover:text-[var(--fc-text)]'
+                  }`}
+                >
+                  Expected Due Date
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPregnancySetupBasis('lmp');
+                    setPregnancySetupDate(profile.lastPeriodStart || addDays(todayIso, -56));
+                    setPregnancySetupError('');
+                  }}
+                  className={`relative z-10 min-h-[40px] rounded-full text-xs font-semibold cursor-pointer transition-colors duration-200 ${
+                    pregnancySetupBasis === 'lmp'
+                      ? 'text-white'
+                      : 'text-[var(--fc-text-secondary)] hover:text-[var(--fc-text)]'
+                  }`}
+                >
+                  Last Period Start
+                </button>
+              </div>
             </div>
 
             <div className="space-y-1.5">
@@ -1671,11 +1764,11 @@ function FemVerseWorkspace() {
       {showFemCuraPlus && (
         <div
           onClick={() => setShowFemCuraPlus(false)}
-          className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 fc-backdrop-in"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full sm:max-w-md max-h-[90dvh] overflow-y-auto rounded-t-[28px] sm:rounded-[28px] bg-[var(--fc-surface)] border-t sm:border border-[var(--fc-border)] shadow-2xl"
+            className="w-full sm:max-w-md max-h-[90dvh] overflow-y-auto rounded-t-[28px] sm:rounded-[28px] bg-[var(--fc-surface)] border-t sm:border border-[var(--fc-border)] shadow-2xl fc-sheet-up"
           >
             <div className="fc-gradient p-6 text-white relative overflow-hidden">
               <button
@@ -1805,11 +1898,11 @@ function FemVerseWorkspace() {
       {showCompanionTip && (
         <div
           onClick={() => setShowCompanionTip(false)}
-          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-end justify-end p-5 sm:p-10"
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-end justify-end p-5 sm:p-10 fc-backdrop-in"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="max-w-sm w-full fc-card p-5 space-y-4 mb-24 lg:mb-16"
+            className="max-w-sm w-full fc-card p-5 space-y-4 mb-24 lg:mb-16 fc-sheet-up"
           >
             <div className="flex items-center gap-3">
               <img
@@ -1856,11 +1949,11 @@ function FemVerseWorkspace() {
       {calorieExceededModal.open && (
         <div
           onClick={() => setCalorieExceededModal({ open: false, exceededBy: 0 })}
-          className="fixed inset-0 z-[65] bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-4 pb-[calc(16px+var(--fc-safe-bottom))]"
+          className="fixed inset-0 z-[65] bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-4 pb-[calc(16px+var(--fc-safe-bottom))] fc-backdrop-in"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm rounded-3xl bg-[var(--fc-surface)] border border-[#E63946]/35 p-6 text-center space-y-4 shadow-2xl"
+            className="w-full max-w-sm rounded-3xl bg-[var(--fc-surface)] border border-[#E63946]/35 p-6 text-center space-y-4 shadow-2xl fc-sheet-up"
           >
             <div className="w-14 h-14 rounded-full bg-[#E63946]/12 border border-[#E63946]/30 text-[#E63946] flex items-center justify-center mx-auto">
               <AlertTriangle className="w-7 h-7" />
@@ -1909,7 +2002,7 @@ function FemVerseWorkspace() {
           className={`fixed left-1/2 -translate-x-1/2 z-[75] max-w-[calc(100vw-24px)] px-4 py-2.5 rounded-2xl sm:rounded-full bg-[var(--fc-surface)] border border-[var(--fc-border)] shadow-xl inline-flex items-center gap-2.5 text-xs sm:text-sm font-semibold text-[var(--fc-text)] text-center leading-snug ${
             activeTab === 'chat'
               ? 'top-[calc(14px+var(--fc-safe-top))]'
-              : 'bottom-[calc(86px+var(--fc-safe-bottom))] lg:bottom-8'
+              : 'bottom-[calc(74px+var(--fc-safe-bottom))] lg:bottom-8'
           }`}
         >
           <FemVerseLogo size={20} className="shrink-0" />
@@ -1928,7 +2021,7 @@ function FemVerseWorkspace() {
         return (
           <nav
             aria-label="Mobile navigation"
-            className="lg:hidden fixed bottom-[calc(12px+var(--fc-safe-bottom))] left-3 right-3 z-40 pointer-events-none flex justify-center"
+            className="lg:hidden fixed bottom-[max(8px,calc(var(--fc-safe-bottom)+2px))] left-3 right-3 z-40 pointer-events-none flex justify-center"
           >
             <div
               className="pointer-events-auto w-full max-w-md rounded-full bg-[var(--fc-surface)]/95 backdrop-blur-md border border-[var(--fc-border)] p-1.5"

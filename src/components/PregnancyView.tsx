@@ -40,45 +40,135 @@ interface PregnancyViewProps {
   onAskLunaWithPrompt: (prompt: string) => void;
 }
 
-const PERSONALIZED_STORY_CARDS = [
-  {
-    id: 'tender_breasts',
-    title: 'Tender Breasts',
-    subtitle: 'you may have Tender Breasts',
-    accentBg: 'bg-[#E63946]/12 text-[#E63946]',
-    prompt: 'Why do I have tender breasts during pregnancy and how can I soothe them?',
-  },
-  {
-    id: 'fatigue',
-    title: 'Fatigue',
-    subtitle: 'you may have Fatigue',
-    accentBg: 'bg-[#FF9E6D]/18 text-[#D96B38] dark:text-[#FF9E6D]',
-    prompt: 'How can I gently manage pregnancy fatigue while keeping my iron and energy steady?',
-  },
-  {
-    id: 'frequent_urination',
-    title: 'Frequent Urination',
-    subtitle: 'you may have Frequent Urination',
-    accentBg: 'bg-[#8357E8]/14 text-[#8357E8] dark:text-[#C4B5FD]',
-    prompt: 'Is frequent urination normal in my current week of pregnancy?',
-  },
-  {
-    id: 'nausea',
-    title: 'Nausea',
-    subtitle: 'you may have Nausea',
-    accentBg: 'bg-[#2BB3A3]/14 text-[#1E9E6A] dark:text-[#2BB3A3]',
-    prompt: 'What foods and hydration tips help ease pregnancy nausea?',
-  },
-  {
-    id: 'mood_swings',
-    title: 'Mood Swings',
-    subtitle: 'you may have Mood Swings',
-    accentBg: 'bg-[#C44B8F]/14 text-[#C44B8F] dark:text-[#F472B6]',
-    prompt: 'Why are pregnancy mood swings so common and what calming habits help?',
-  },
-] as const;
+interface StoryCardItem {
+  id: string;
+  title: string;
+  subtitle: string;
+  accentBg: string;
+  prompt: string;
+}
+
+const STORY_CARDS_BY_TRIMESTER: Record<1 | 2 | 3, StoryCardItem[]> = {
+  1: [
+    {
+      id: 'tender_breasts',
+      title: 'Tender Breasts',
+      subtitle: 'Common in Trimester 1 · Relief tips',
+      accentBg: 'bg-[#E63946]/12 text-[#E63946]',
+      prompt: 'Why do I have tender breasts during the first trimester and how can I soothe them?',
+    },
+    {
+      id: 'fatigue',
+      title: 'Early Fatigue',
+      subtitle: 'Steady energy & iron support',
+      accentBg: 'bg-[#FF9E6D]/18 text-[#D96B38] dark:text-[#FF9E6D]',
+      prompt: 'How can I gently manage first-trimester fatigue while keeping my iron and energy steady?',
+    },
+    {
+      id: 'nausea',
+      title: 'Morning Nausea',
+      subtitle: 'Gentle foods & hydration ideas',
+      accentBg: 'bg-[#2BB3A3]/14 text-[#1E9E6A] dark:text-[#2BB3A3]',
+      prompt: 'What foods and hydration tips help ease pregnancy nausea?',
+    },
+    {
+      id: 'frequent_urination',
+      title: 'Frequent Urination',
+      subtitle: 'Why it happens early on',
+      accentBg: 'bg-[#8357E8]/14 text-[#8357E8] dark:text-[#C4B5FD]',
+      prompt: 'Is frequent urination normal in my current week of pregnancy?',
+    },
+    {
+      id: 'mood_swings',
+      title: 'Mood Shifts',
+      subtitle: 'Calming daily habits that help',
+      accentBg: 'bg-[#C44B8F]/14 text-[#C44B8F] dark:text-[#F472B6]',
+      prompt: 'Why are pregnancy mood swings so common and what calming habits help?',
+    },
+  ],
+  2: [
+    {
+      id: 'round_ligament',
+      title: 'Growing Belly',
+      subtitle: 'Easing round-ligament stretch',
+      accentBg: 'bg-[#8357E8]/14 text-[#8357E8] dark:text-[#C4B5FD]',
+      prompt: 'How can I soothe mild round-ligament stretching in the second trimester?',
+    },
+    {
+      id: 'first_kicks',
+      title: 'First Flutters',
+      subtitle: 'Tracking baby’s early movements',
+      accentBg: 'bg-[#C44B8F]/14 text-[#C44B8F] dark:text-[#F472B6]',
+      prompt: 'When do baby’s movements feel stronger and how should I track them?',
+    },
+    {
+      id: 'back_posture',
+      title: 'Back & Hips',
+      subtitle: 'Safe second-trimester stretches',
+      accentBg: 'bg-[#2BB3A3]/14 text-[#1E9E6A] dark:text-[#2BB3A3]',
+      prompt: 'What gentle stretches and sleeping positions help ease second-trimester back tension?',
+    },
+    {
+      id: 'iron_calcium',
+      title: 'Iron & Calcium',
+      subtitle: 'Fueling rapid baby growth',
+      accentBg: 'bg-[#FF9E6D]/18 text-[#D96B38] dark:text-[#FF9E6D]',
+      prompt: 'Which iron and calcium-rich meals are great for the second trimester?',
+    },
+    {
+      id: 'heartburn',
+      title: 'Mild Heartburn',
+      subtitle: 'Meal timing & soothing swaps',
+      accentBg: 'bg-[#E63946]/12 text-[#E63946]',
+      prompt: 'What meal habits help calm second-trimester heartburn naturally?',
+    },
+  ],
+  3: [
+    {
+      id: 'kick_patterns',
+      title: 'Kick Patterns',
+      subtitle: 'Daily movement check-in guide',
+      accentBg: 'bg-[#8357E8]/14 text-[#8357E8] dark:text-[#C4B5FD]',
+      prompt: 'What should I look for during third-trimester fetal kick count sessions?',
+    },
+    {
+      id: 'sleep_comfort',
+      title: 'Restful Sleep',
+      subtitle: 'Side-lying & pillow positioning',
+      accentBg: 'bg-[#2BB3A3]/14 text-[#1E9E6A] dark:text-[#2BB3A3]',
+      prompt: 'How can I get more comfortable sleep in my third trimester?',
+    },
+    {
+      id: 'braxton_hicks',
+      title: 'Practice Contractions',
+      subtitle: 'Braxton Hicks vs. active labor',
+      accentBg: 'bg-[#C44B8F]/14 text-[#C44B8F] dark:text-[#F472B6]',
+      prompt: 'How can I tell Braxton Hicks practice contractions apart from early labor?',
+    },
+    {
+      id: 'swelling_relief',
+      title: 'Ankle Swelling',
+      subtitle: 'Elevation, hydration & red flags',
+      accentBg: 'bg-[#FF9E6D]/18 text-[#D96B38] dark:text-[#FF9E6D]',
+      prompt: 'How can I ease mild third-trimester swelling and when should I call my provider?',
+    },
+    {
+      id: 'labor_readiness',
+      title: 'Labor Readiness',
+      subtitle: 'Hospital bag & breathing prep',
+      accentBg: 'bg-[#E63946]/12 text-[#E63946]',
+      prompt: 'What are the essentials to pack and review as I prepare for labor?',
+    },
+  ],
+};
 
 const PREGNANCY_CHIPS = ['Body Changes', 'First Trimester Guide', 'Nourishing Your Baby'] as const;
+
+function formatElapsedTimer(totalSeconds: number): string {
+  const mins = Math.floor(totalSeconds / 60);
+  const secs = totalSeconds % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
 
 export function PregnancyView({
   selectedDate,
@@ -103,20 +193,38 @@ export function PregnancyView({
   const [activeChip, setActiveChip] = useState<string>(PREGNANCY_CHIPS[0]);
   const [showCheckIn, setShowCheckIn] = useState(false);
   const [showKickCounter, setShowKickCounter] = useState(false);
-  const todayBtnRef = useRef<HTMLButtonElement>(null);
+  const stripRef = useRef<HTMLDivElement>(null);
+  const hasCenteredRef = useRef(false);
 
   const [kickCount, setKickCount] = useState(0);
   const [sessionStartMs, setSessionStartMs] = useState<number | null>(null);
+  const [elapsedSec, setElapsedSec] = useState(0);
   const [kickNote, setKickNote] = useState('');
   const [savingKick, setSavingKick] = useState(false);
+  const [confirmDeleteKickId, setConfirmDeleteKickId] = useState<string | null>(null);
 
   useEffect(() => {
-    todayBtnRef.current?.scrollIntoView({
-      behavior: 'auto',
+    const activeBtn = stripRef.current?.querySelector<HTMLElement>(
+      `[data-iso="${selectedDate}"]`,
+    );
+    activeBtn?.scrollIntoView({
+      behavior: hasCenteredRef.current ? 'smooth' : 'auto',
       inline: 'center',
       block: 'nearest',
     });
-  }, []);
+    hasCenteredRef.current = true;
+  }, [selectedDate]);
+
+  useEffect(() => {
+    if (sessionStartMs === null) {
+      setElapsedSec(0);
+      return;
+    }
+    const tick = () => setElapsedSec(Math.max(0, Math.floor((Date.now() - sessionStartMs) / 1000)));
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, [sessionStartMs]);
 
   const dateStrip = useMemo(() => {
     return Array.from({ length: 56 }, (_, i) => {
@@ -139,13 +247,40 @@ export function PregnancyView({
     () => getPregnancyWeekDetail(stage.gestationalWeek),
     [stage.gestationalWeek],
   );
+  const storyCards = STORY_CARDS_BY_TRIMESTER[stage.trimester];
 
   const trimesterProgressPct = Math.min(100, Math.max(3, Math.round((stage.gestationalWeek / 40) * 100)));
   const activeTip = PREGNANCY_TIPS[tipIndex % PREGNANCY_TIPS.length];
 
   const pregnancyCards = useMemo(() => {
-    return INSIGHTS_LIBRARY.filter((a) => a.tab === 'pregnancy').slice(0, 4);
-  }, []);
+    const preferredIds =
+      stage.trimester === 1
+        ? [
+            'first-trimester-week-guide',
+            'decoding-pregnancy-symptoms',
+            'pregnancy-nutrition-what-to-eat',
+            'understanding-discharge-pregnancy',
+          ]
+        : stage.trimester === 2
+          ? [
+              'understanding-discharge-pregnancy',
+              'prenatal-yoga-sleep-care',
+              'pregnancy-nutrition-what-to-eat',
+              'finding-pregnancy-zen',
+            ]
+          : [
+              'labor-prep-third-trimester',
+              'postpartum-recovery-basics',
+              'prenatal-yoga-sleep-care',
+              'finding-pregnancy-zen',
+            ];
+    const matched = preferredIds
+      .map((id) => INSIGHTS_LIBRARY.find((a) => a.id === id))
+      .filter((a): a is NonNullable<typeof a> => Boolean(a));
+    return matched.length > 0
+      ? matched
+      : INSIGHTS_LIBRARY.filter((a) => a.tab === 'pregnancy').slice(0, 4);
+  }, [stage.trimester]);
 
   const chipArticles = useMemo(() => {
     const exact = INSIGHTS_LIBRARY.filter((a) => a.category === activeChip);
@@ -187,36 +322,58 @@ export function PregnancyView({
   return (
     <div className="max-w-4xl mx-auto space-y-5 pb-6">
       {/* Multi-Week Scrollable Date Strip */}
-      <div className="flex gap-2 overflow-x-auto no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0 py-0.5 snap-x">
-        {dateStrip.map((d) => {
-          const isSelected = d.iso === selectedDate;
-          return (
+      <div className="space-y-1.5">
+        {selectedDate !== todayIso && (
+          <div className="flex items-center justify-between text-xs px-0.5">
+            <span className="text-[var(--fc-text-secondary)]">
+              Viewing{' '}
+              <strong className="text-[var(--fc-text)]">
+                {formatReadableDate(selectedDate)}
+              </strong>
+            </span>
             <button
-              key={d.iso}
-              ref={d.isToday ? todayBtnRef : undefined}
               type="button"
-              onClick={() => onSelectDate(d.iso)}
-              className={`snap-center shrink-0 w-[50px] sm:w-[54px] min-h-[66px] py-2 px-1 rounded-2xl flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
-                isSelected
-                  ? 'fc-gradient text-white shadow-sm'
-                  : d.isToday
-                    ? 'bg-[#8357E8]/12 border border-[#8357E8]/55 text-[#8357E8] dark:text-[#C4B5FD]'
-                    : 'bg-[var(--fc-surface)] border border-[var(--fc-border)] text-[var(--fc-text-secondary)] hover:border-[#8357E8]/45'
-              }`}
+              onClick={() => onSelectDate(todayIso)}
+              className="font-semibold text-[#8357E8] dark:text-[#C4B5FD] hover:underline cursor-pointer"
             >
-              <span className="text-[11px] font-semibold leading-none">
-                {d.isToday ? 'Today' : d.dow}
-              </span>
-              <span
-                className={`text-sm font-mono tabular-nums font-semibold ${
-                  isSelected ? 'text-white' : 'text-[var(--fc-text)]'
+              Back to Today
+            </button>
+          </div>
+        )}
+        <div
+          ref={stripRef}
+          className="flex gap-2 overflow-x-auto no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0 py-0.5 snap-x"
+        >
+          {dateStrip.map((d) => {
+            const isSelected = d.iso === selectedDate;
+            return (
+              <button
+                key={d.iso}
+                data-iso={d.iso}
+                type="button"
+                onClick={() => onSelectDate(d.iso)}
+                className={`snap-center shrink-0 w-[50px] sm:w-[54px] min-h-[66px] py-2 px-1 rounded-2xl flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
+                  isSelected
+                    ? 'fc-gradient text-white shadow-sm'
+                    : d.isToday
+                      ? 'bg-[#8357E8]/12 border border-[#8357E8]/55 text-[#8357E8] dark:text-[#C4B5FD]'
+                      : 'bg-[var(--fc-surface)] border border-[var(--fc-border)] text-[var(--fc-text-secondary)] hover:border-[#8357E8]/45'
                 }`}
               >
-                {d.dayNum}
-              </span>
-            </button>
-          );
-        })}
+                <span className="text-[11px] font-semibold leading-none">
+                  {d.isToday ? 'Today' : d.dow}
+                </span>
+                <span
+                  className={`text-sm font-mono tabular-nums font-semibold ${
+                    isSelected ? 'text-white' : 'text-[var(--fc-text)]'
+                  }`}
+                >
+                  {d.dayNum}
+                </span>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Dominant Editorial Pregnancy Hero Card */}
@@ -296,7 +453,7 @@ export function PregnancyView({
             </span>
           </button>
 
-          {PERSONALIZED_STORY_CARDS.map((card) => (
+          {storyCards.map((card) => (
             <button
               key={card.id}
               type="button"
@@ -434,10 +591,17 @@ export function PregnancyView({
           <div className="pt-3 border-t border-[var(--fc-border)] space-y-4">
             <div className="flex items-center justify-between gap-4">
               <div>
-                <div className="font-display text-4xl font-semibold text-[var(--fc-text)] tabular-nums">
-                  {kickCount}
+                <div className="flex items-baseline gap-2.5">
+                  <div className="font-display text-4xl font-semibold text-[var(--fc-text)] tabular-nums">
+                    {kickCount}
+                  </div>
+                  <span className="text-xs font-mono tabular-nums font-semibold px-2 py-0.5 rounded-full bg-[#8357E8]/12 text-[#8357E8] dark:text-[#C4B5FD]">
+                    {formatElapsedTimer(elapsedSec)}
+                  </span>
                 </div>
-                <div className="text-xs text-[var(--fc-text-secondary)]">movements in session</div>
+                <div className="text-xs text-[var(--fc-text-secondary)]">
+                  {sessionStartMs !== null ? 'session timer active' : 'movements in session'}
+                </div>
               </div>
               <div className="flex items-center gap-2">
                 <button
@@ -453,6 +617,7 @@ export function PregnancyView({
                   onClick={() => {
                     setKickCount(0);
                     setSessionStartMs(null);
+                    setElapsedSec(0);
                   }}
                   aria-label="Reset counter"
                   className="w-10 h-10 rounded-full border border-[var(--fc-border)] bg-[var(--fc-surface-muted)] text-[var(--fc-text-secondary)] hover:text-[var(--fc-text)] flex items-center justify-center cursor-pointer"
@@ -485,7 +650,7 @@ export function PregnancyView({
               <ul className="divide-y divide-[var(--fc-border)]">
                 {kickSessions.slice(0, 4).map((s) => (
                   <li key={s.id} className="py-2.5 flex items-center justify-between gap-2 text-xs">
-                    <div>
+                    <div className="min-w-0">
                       <span className="font-mono font-semibold text-[var(--fc-text)]">
                         {s.kickCount} kicks
                       </span>
@@ -495,14 +660,36 @@ export function PregnancyView({
                         {formatReadableDate(s.date)}
                       </span>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => void onDeleteKickSession(s.id)}
-                      aria-label="Delete session"
-                      className="p-1.5 text-[var(--fc-text-secondary)] hover:text-[#E63946] cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    {confirmDeleteKickId === s.id ? (
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteKickId(null)}
+                          className="px-2 py-1 rounded-lg bg-[var(--fc-surface-muted)] text-[11px] font-semibold text-[var(--fc-text-secondary)] cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setConfirmDeleteKickId(null);
+                            void onDeleteKickSession(s.id);
+                          }}
+                          className="px-2 py-1 rounded-lg bg-[#E63946] text-[11px] font-semibold text-white cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteKickId(s.id)}
+                        aria-label="Delete session"
+                        className="p-1.5 text-[var(--fc-text-secondary)] hover:text-[#E63946] cursor-pointer shrink-0"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -540,7 +727,10 @@ export function PregnancyView({
           </div>
         </div>
 
-        <div className="fc-card fc-gradient-soft rounded-[22px] p-4 sm:p-5 space-y-2">
+        <div
+          key={tipIndex}
+          className="fc-card fc-gradient-soft rounded-[22px] p-4 sm:p-5 space-y-2 fc-fade-in"
+        >
           <div className="flex items-center justify-between text-xs">
             <span className="font-semibold text-[#8357E8] dark:text-[#C4B5FD]">
               {activeTip.category}
@@ -648,7 +838,10 @@ export function PregnancyView({
           })}
         </div>
 
-        <div className="flex gap-3 overflow-x-auto no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0 sm:grid sm:grid-cols-2 lg:grid-cols-4 snap-x pb-1">
+        <div
+          key={activeChip}
+          className="flex gap-3 overflow-x-auto no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0 sm:grid sm:grid-cols-2 lg:grid-cols-4 snap-x pb-1 fc-fade-in"
+        >
           {chipArticles.map((article) => (
             <button
               key={article.id}

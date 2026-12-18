@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, ArrowLeft, Check, ChevronRight, Plus, X } from 'lucide-react';
 import {
   ACTIVITY_LEVEL_OPTIONS,
@@ -10,6 +10,8 @@ import {
   MEDICAL_CONDITION_OPTIONS,
   WELLNESS_GOAL_OPTIONS,
 } from '../data/nutritionPrograms';
+import { useBackHandler } from '../lib/backHandler';
+import { useSmoothClose } from '../lib/useSmoothClose';
 import { formatHeightImperial, HorizontalRulerPicker, kgToLbs } from './HorizontalRulerPicker';
 import { NutritionPlanProgressScreen } from './NutritionPlanProgressScreen';
 import type { NutritionPreferences } from '../types';
@@ -46,6 +48,13 @@ export function NutritionSettingsScreens({
   const [showCustomModal, setShowCustomModal] = useState(false);
   const [customConditionInput, setCustomConditionInput] = useState('');
   const [rebuildingPlan, setRebuildingPlan] = useState(false);
+  const [showUnsavedPrompt, setShowUnsavedPrompt] = useState(false);
+
+  const { isClosing, triggerClose } = useSmoothClose(onBack, 185);
+
+  useEffect(() => {
+    setDraft(prefs);
+  }, [prefs]);
 
   const hasChanges = useMemo(() => {
     return JSON.stringify(draft) !== JSON.stringify(prefs);
@@ -53,12 +62,38 @@ export function NutritionSettingsScreens({
 
   const previewTargets = useMemo(() => calculateMacroTargets(draft), [draft]);
 
+  const requestBack = useCallback(() => {
+    if (rebuildingPlan) return;
+    if (hasChanges) {
+      setShowUnsavedPrompt(true);
+      return;
+    }
+    triggerClose();
+  }, [hasChanges, rebuildingPlan, triggerClose]);
+
+  useBackHandler(!rebuildingPlan, () => {
+    if (showCustomModal) {
+      setShowCustomModal(false);
+      return true;
+    }
+    if (showUnsavedPrompt) {
+      setShowUnsavedPrompt(false);
+      return true;
+    }
+    if (activeEditor) {
+      setActiveEditor(null);
+      return true;
+    }
+    requestBack();
+    return true;
+  });
+
   const finishPlanUpdate = useCallback(() => {
     void onApplyPrefs(draft).then(() => {
       setRebuildingPlan(false);
-      onBack();
+      triggerClose();
     });
-  }, [draft, onApplyPrefs, onBack]);
+  }, [draft, onApplyPrefs, triggerClose]);
 
   function toggleMulti(
     value: string,
@@ -99,13 +134,17 @@ export function NutritionSettingsScreens({
   ];
 
   return (
-    <div className="fixed inset-0 z-50 bg-[var(--fc-bg)] flex flex-col">
+    <div
+      className={`fixed inset-0 z-50 bg-[var(--fc-bg)] flex flex-col ${
+        isClosing ? 'fc-page-exit-right pointer-events-none' : 'fc-page-forward'
+      }`}
+    >
       <header className="fc-header-bar px-4 border-b border-[var(--fc-border)] flex items-center gap-2 shrink-0 bg-[var(--fc-surface)]">
         <button
           type="button"
-          onClick={onBack}
+          onClick={requestBack}
           aria-label="Back to settings"
-          className="min-h-[44px] min-w-[44px] -ml-2 flex items-center justify-center text-[var(--fc-text)] rounded-xl cursor-pointer"
+          className="min-h-[44px] min-w-[44px] -ml-2 flex items-center justify-center text-[var(--fc-text)] rounded-full hover:bg-[var(--fc-surface-muted)] cursor-pointer"
         >
           <ArrowLeft className="w-5 h-5" />
         </button>
@@ -248,8 +287,14 @@ export function NutritionSettingsScreens({
 
       {/* Bottom Sheet Editor Modal */}
       {activeEditor && (
-        <div className="fixed inset-0 z-[55] bg-black/65 backdrop-blur-xs flex items-end sm:items-center justify-center">
-          <div className="w-full sm:max-w-md rounded-t-[28px] sm:rounded-[28px] fc-card p-5 pb-7 max-h-[85dvh] flex flex-col space-y-4 shadow-2xl">
+        <div
+          onClick={() => setActiveEditor(null)}
+          className="fixed inset-0 z-[55] bg-black/65 backdrop-blur-xs flex items-end sm:items-center justify-center fc-backdrop-in"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-md rounded-t-[28px] sm:rounded-[28px] fc-card p-5 pb-[calc(24px+var(--fc-safe-bottom))] sm:pb-6 max-h-[85dvh] flex flex-col space-y-4 shadow-2xl fc-sheet-up"
+          >
             <div className="flex items-center justify-between shrink-0">
               <h2 className="font-display text-lg font-medium text-[var(--fc-text)]">
                 {activeEditor === 'wellnessGoal' && 'Wellness Goal'}
@@ -534,8 +579,14 @@ export function NutritionSettingsScreens({
 
       {/* Custom Medical Condition Sub-Modal */}
       {showCustomModal && (
-        <div className="fixed inset-0 z-[65] bg-black/65 backdrop-blur-xs flex items-end sm:items-center justify-center p-4">
-          <div className="w-full max-w-sm fc-card rounded-[28px] p-5 space-y-4 shadow-2xl">
+        <div
+          onClick={() => setShowCustomModal(false)}
+          className="fixed inset-0 z-[65] bg-black/65 backdrop-blur-xs flex items-end sm:items-center justify-center p-4 pb-[calc(16px+var(--fc-safe-bottom))] sm:pb-4 fc-backdrop-in"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm fc-card rounded-[28px] p-5 space-y-4 shadow-2xl fc-sheet-up"
+          >
             <div className="flex items-center justify-between">
               <h3 className="font-display text-lg font-medium text-[var(--fc-text)]">
                 Add Custom Medical Condition
@@ -579,6 +630,59 @@ export function NutritionSettingsScreens({
             >
               Add Condition
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* Unsaved Changes Confirmation Dialog */}
+      {showUnsavedPrompt && (
+        <div
+          onClick={() => setShowUnsavedPrompt(false)}
+          className="fixed inset-0 z-[70] bg-black/65 backdrop-blur-xs flex items-end sm:items-center justify-center p-4 pb-[calc(16px+var(--fc-safe-bottom))] sm:pb-4 fc-backdrop-in"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm fc-card rounded-[28px] p-6 space-y-4 text-center shadow-2xl fc-sheet-up"
+          >
+            <div className="w-12 h-12 rounded-full bg-[#FF9E6D]/18 text-[#D96B38] dark:text-[#FF9E6D] flex items-center justify-center mx-auto">
+              <AlertTriangle className="w-6 h-6" />
+            </div>
+            <div className="space-y-1.5">
+              <h3 className="font-display text-xl text-[var(--fc-text)]">Unsaved Plan Changes</h3>
+              <p className="text-xs text-[var(--fc-text-secondary)] leading-relaxed">
+                Apply your updates so your daily targets ({previewTargets.calories} cal) and meal plan stay in sync?
+              </p>
+            </div>
+            <div className="flex flex-col gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowUnsavedPrompt(false);
+                  setRebuildingPlan(true);
+                }}
+                className="fc-btn-primary w-full min-h-[46px] text-sm font-semibold cursor-pointer"
+              >
+                Update My Plan
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowUnsavedPrompt(false);
+                  setDraft(prefs);
+                  triggerClose();
+                }}
+                className="w-full min-h-[44px] rounded-full bg-[#E63946]/12 text-[#E63946] hover:bg-[#E63946]/18 text-xs font-semibold cursor-pointer"
+              >
+                Discard &amp; Leave
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowUnsavedPrompt(false)}
+                className="w-full min-h-[40px] text-xs font-semibold text-[var(--fc-text-secondary)] hover:text-[var(--fc-text)] cursor-pointer"
+              >
+                Keep Editing
+              </button>
+            </div>
           </div>
         </div>
       )}

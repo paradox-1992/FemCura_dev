@@ -1,13 +1,16 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { ArrowLeft, Check, Quote, Search, Sparkles, X } from 'lucide-react';
 import { NUTRITION_PROGRAMS } from '../data/nutritionPrograms';
+import { useBackHandler } from '../lib/backHandler';
 import { FEMCURA_MEDIA } from '../lib/femcuraMedia';
+import { useSmoothClose } from '../lib/useSmoothClose';
 import type { NutritionProgram } from '../types';
 
 interface NutritionProgramsViewProps {
   initialProgramId: string | null;
   activeProgramId: string | null;
   onStartProgram: (program: NutritionProgram) => void;
+  onStopProgram?: () => void;
   onClose: () => void;
 }
 
@@ -46,15 +49,34 @@ export function NutritionProgramsView({
   initialProgramId,
   activeProgramId,
   onStartProgram,
+  onStopProgram,
   onClose,
 }: NutritionProgramsViewProps) {
   const [selectedId, setSelectedId] = useState<string | null>(initialProgramId);
   const [searchQuery, setSearchQuery] = useState('');
 
+  const { isClosing, triggerClose } = useSmoothClose(onClose, 190);
+
   const selectedProgram = useMemo(
     () => NUTRITION_PROGRAMS.find((p) => p.id === selectedId) ?? null,
     [selectedId],
   );
+
+  const handleDetailBack = useCallback(() => {
+    if (initialProgramId && selectedId === initialProgramId) {
+      triggerClose();
+    } else {
+      setSelectedId(null);
+    }
+  }, [initialProgramId, selectedId, triggerClose]);
+
+  useBackHandler(true, () => {
+    if (selectedProgram) {
+      handleDetailBack();
+    } else {
+      triggerClose();
+    }
+  });
 
   const filteredPrograms = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -71,19 +93,17 @@ export function NutritionProgramsView({
   if (selectedProgram) {
     const isFollowing = activeProgramId === selectedProgram.id;
     return (
-      <div className="fixed inset-0 z-50 bg-[var(--fc-bg)] flex flex-col">
+      <div
+        className={`fixed inset-0 z-50 bg-[var(--fc-bg)] flex flex-col ${
+          isClosing ? 'fc-page-exit-right pointer-events-none' : 'fc-page-forward'
+        }`}
+      >
         <header className="fc-header-bar px-4 border-b border-[var(--fc-border)] flex items-center gap-2 shrink-0 bg-[var(--fc-surface)]">
           <button
             type="button"
-            onClick={() => {
-              if (initialProgramId && selectedId === initialProgramId) {
-                onClose();
-              } else {
-                setSelectedId(null);
-              }
-            }}
+            onClick={handleDetailBack}
             aria-label="Back to nutrition plans"
-            className="min-h-[44px] min-w-[44px] -ml-2 flex items-center justify-center text-[var(--fc-text)] rounded-xl cursor-pointer"
+            className="min-h-[44px] min-w-[44px] -ml-2 flex items-center justify-center text-[var(--fc-text)] rounded-full hover:bg-[var(--fc-surface-muted)] cursor-pointer"
           >
             <ArrowLeft className="w-5 h-5" />
           </button>
@@ -174,16 +194,32 @@ export function NutritionProgramsView({
           </section>
         </div>
 
-        <div className="p-4 pb-6 bg-[var(--fc-surface)] border-t border-[var(--fc-border)] max-w-lg w-full mx-auto">
-          <button
-            type="button"
-            onClick={() => onStartProgram(selectedProgram)}
-            className={`w-full min-h-[50px] rounded-full text-sm font-semibold transition-all cursor-pointer ${
-              isFollowing ? 'bg-[#2BB3A3] text-white' : 'fc-btn-primary'
-            }`}
-          >
-            {isFollowing ? 'Currently Following Plan' : 'Start Plan'}
-          </button>
+        <div className="p-4 pb-[calc(20px+var(--fc-safe-bottom))] bg-[var(--fc-surface)] border-t border-[var(--fc-border)] max-w-lg w-full mx-auto">
+          {isFollowing ? (
+            <div className="flex items-center gap-2.5">
+              <div className="flex-1 min-h-[48px] rounded-full bg-[#2BB3A3]/14 border border-[#2BB3A3]/40 text-[#1E9E6A] dark:text-[#2BB3A3] text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 px-3">
+                <Check className="w-4 h-4 stroke-[3]" />
+                Following Plan
+              </div>
+              {onStopProgram && (
+                <button
+                  type="button"
+                  onClick={() => onStopProgram()}
+                  className="min-h-[48px] px-4 rounded-full bg-[#E63946]/12 hover:bg-[#E63946]/18 text-[#E63946] text-xs font-semibold cursor-pointer shrink-0"
+                >
+                  Leave Plan
+                </button>
+              )}
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onStartProgram(selectedProgram)}
+              className="w-full min-h-[50px] fc-btn-primary text-sm font-semibold transition-all cursor-pointer"
+            >
+              Start Plan
+            </button>
+          )}
         </div>
       </div>
     );
@@ -191,29 +227,43 @@ export function NutritionProgramsView({
 
   // SEARCHABLE NUTRITION PLANS DIRECTORY
   return (
-    <div className="fixed inset-0 z-50 bg-[var(--fc-bg)] flex flex-col">
+    <div
+      className={`fixed inset-0 z-50 bg-[var(--fc-bg)] flex flex-col ${
+        isClosing ? 'fc-page-exit-right pointer-events-none' : 'fc-page-forward'
+      }`}
+    >
       <header className="fc-header-bar px-4 border-b border-[var(--fc-border)] flex items-center gap-2 shrink-0 bg-[var(--fc-surface)]">
         <button
           type="button"
-          onClick={onClose}
+          onClick={triggerClose}
           aria-label="Back to nutrition"
-          className="min-h-[44px] min-w-[44px] -ml-2 flex items-center justify-center text-[var(--fc-text)] rounded-xl cursor-pointer"
+          className="min-h-[44px] min-w-[44px] -ml-2 flex items-center justify-center text-[var(--fc-text)] rounded-full hover:bg-[var(--fc-surface-muted)] cursor-pointer"
         >
           <ArrowLeft className="w-5 h-5" />
         </button>
         <h1 className="font-display text-lg font-medium text-[var(--fc-text)]">Nutrition Plans</h1>
       </header>
 
-      <div className="flex-1 overflow-y-auto px-4 py-4 max-w-lg w-full mx-auto space-y-4 pb-10">
+      <div className="flex-1 overflow-y-auto px-4 py-4 pb-[calc(32px+var(--fc-safe-bottom))] max-w-lg w-full mx-auto space-y-4">
         <div className="relative">
           <Search className="w-4 h-4 text-[var(--fc-text-secondary)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
-            type="search"
+            type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search PCOS, Sugar Reset, Iron, Bloating..."
-            className="w-full min-h-[46px] pl-10 pr-4 rounded-2xl bg-[var(--fc-surface)] border border-[var(--fc-border)] text-sm text-[var(--fc-text)] placeholder:text-[var(--fc-text-secondary)]/70 focus:outline-none focus:border-[#8357E8]"
+            className="w-full min-h-[46px] pl-10 pr-10 rounded-2xl bg-[var(--fc-surface)] border border-[var(--fc-border)] text-sm text-[var(--fc-text)] placeholder:text-[var(--fc-text-secondary)]/70 focus:outline-none focus:border-[#8357E8]"
           />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              aria-label="Clear search"
+              className="w-7 h-7 rounded-full bg-[var(--fc-surface-muted)] text-[var(--fc-text-secondary)] hover:text-[var(--fc-text)] flex items-center justify-center absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

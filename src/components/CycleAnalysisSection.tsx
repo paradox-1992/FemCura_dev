@@ -1,11 +1,14 @@
 import { useMemo, useState } from 'react';
 import { ArrowLeft, ArrowUpRight, Plus, X } from 'lucide-react';
+import { useBackHandler } from '../lib/backHandler';
 import {
   addDays,
   getCycleVariationInfo,
   isValidIsoDate,
   parseIsoDate,
+  toIsoDate,
 } from '../lib/cycleMath';
+import { useSmoothClose } from '../lib/useSmoothClose';
 import type { PastCycleRecord, UserProfile } from '../types';
 
 interface CycleDotRowProps {
@@ -190,6 +193,15 @@ export function CycleDetailOverlay({
   onAddPastCycle,
 }: CycleDetailOverlayProps) {
   const [showLogModal, setShowLogModal] = useState(false);
+  const { isClosing, triggerClose } = useSmoothClose(onClose, 190);
+
+  useBackHandler(true, () => {
+    if (showLogModal) {
+      setShowLogModal(false);
+    } else {
+      triggerClose();
+    }
+  });
 
   const avgCycleLength = useMemo(() => {
     const all = [profile.cycleLength, ...pastCycles.map((c) => c.cycleLength)];
@@ -208,11 +220,15 @@ export function CycleDetailOverlay({
   }, [avgCycleLength, profile.cycleLength, pastCycles]);
 
   return (
-    <div className="fixed inset-0 z-50 bg-[var(--fc-bg)] flex flex-col">
+    <div
+      className={`fixed inset-0 z-50 bg-[var(--fc-bg)] flex flex-col ${
+        isClosing ? 'fc-page-exit-right' : 'fc-page-forward'
+      }`}
+    >
       <header className="fc-header-bar px-4 border-b border-[var(--fc-border)] flex items-center justify-between shrink-0 bg-[var(--fc-surface)]">
         <button
           type="button"
-          onClick={onClose}
+          onClick={triggerClose}
           aria-label="Back to Periods"
           className="min-h-[44px] min-w-[44px] -ml-2 flex items-center justify-center text-[var(--fc-text)] rounded-xl cursor-pointer"
         >
@@ -229,7 +245,7 @@ export function CycleDetailOverlay({
         </button>
       </header>
 
-      <div className="flex-1 overflow-y-auto px-4 py-5 max-w-2xl w-full mx-auto space-y-5">
+      <div className="flex-1 overflow-y-auto px-4 py-5 pb-[calc(28px+var(--fc-safe-bottom))] max-w-2xl w-full mx-auto space-y-5">
         {/* Summary Stats */}
         <div className="grid grid-cols-3 gap-2.5">
           <div className="fc-card rounded-2xl p-3.5">
@@ -370,19 +386,22 @@ function LogPreviousCycleModal({
   onClose: () => void;
   onSave: (record: PastCycleRecord) => void;
 }) {
-  const [startDate, setStartDate] = useState(defaultStart);
+  const todayIso = toIsoDate(new Date());
+  const [startDate, setStartDate] = useState(defaultStart > todayIso ? todayIso : defaultStart);
   const [periodLength, setPeriodLength] = useState(defaultPeriodLength);
   const [cycleLength, setCycleLength] = useState(defaultCycleLength);
   const [dateError, setDateError] = useState('');
 
+  useBackHandler(true, onClose);
+
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-[60] bg-black/65 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-[60] bg-black/65 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 fc-backdrop-in"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full sm:max-w-md rounded-t-[28px] sm:rounded-[28px] fc-card p-5 pb-[calc(24px+var(--fc-safe-bottom))] sm:p-6 space-y-5 shadow-2xl"
+        className="w-full sm:max-w-md rounded-t-[28px] sm:rounded-[28px] fc-card p-5 pb-[calc(24px+var(--fc-safe-bottom))] sm:p-6 space-y-5 shadow-2xl fc-sheet-up"
       >
         <div className="flex items-center justify-between">
           <h3 className="font-display text-xl font-medium text-[var(--fc-text)]">
@@ -409,6 +428,7 @@ function LogPreviousCycleModal({
             <input
               id="prev-cycle-start"
               type="date"
+              max={todayIso}
               value={startDate}
               onChange={(e) => {
                 setStartDate(e.target.value);
@@ -467,6 +487,10 @@ function LogPreviousCycleModal({
           onClick={() => {
             if (!isValidIsoDate(startDate)) {
               setDateError('Please choose a valid start date.');
+              return;
+            }
+            if (startDate > todayIso) {
+              setDateError('Start date cannot be in the future.');
               return;
             }
             onSave({

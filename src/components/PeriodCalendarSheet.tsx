@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Droplet, Pencil, Sparkles, X } from 'lucide-react';
+import { useBackHandler } from '../lib/backHandler';
 import {
   getCyclePhaseForDate,
   getLatePeriodInfo,
@@ -7,6 +8,7 @@ import {
   SYMPTOM_OPTIONS,
   toIsoDate,
 } from '../lib/cycleMath';
+import { useSmoothClose } from '../lib/useSmoothClose';
 import type { DailyLog, UserProfile } from '../types';
 
 interface PeriodCalendarSheetProps {
@@ -55,14 +57,33 @@ export function PeriodCalendarSheet({
 }: PeriodCalendarSheetProps) {
   const [focusedDate, setFocusedDate] = useState(initialDate);
   const [editMode, setEditMode] = useState(startInEditMode);
+  const [futureNotice, setFutureNotice] = useState<string | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const { isClosing, triggerClose } = useSmoothClose(onClose, 195);
+
+  useBackHandler(true, triggerClose);
 
   const months = useMemo(() => {
     const base = parseIsoDate(todayIso);
-    return [-1, 0, 1, 2].map((offset) => {
+    return [-4, -3, -2, -1, 0, 1, 2].map((offset) => {
       const dt = new Date(base.getFullYear(), base.getMonth() + offset, 1, 12, 0, 0);
       return buildMonthGrid(dt.getFullYear(), dt.getMonth());
     });
   }, [todayIso]);
+
+  function scrollToIso(iso: string, behavior: ScrollBehavior = 'smooth') {
+    const target = scrollContainerRef.current?.querySelector<HTMLElement>(
+      `[data-iso="${iso}"]`,
+    );
+    target?.scrollIntoView({ behavior, block: 'center' });
+  }
+
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => {
+      scrollToIso(initialDate, 'auto');
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [initialDate]);
 
   const focusedPhase = useMemo(
     () =>
@@ -87,6 +108,7 @@ export function PeriodCalendarSheet({
   );
 
   const focusedLog = dailyLogs[focusedDate];
+  const isFocusedFuture = focusedDate > todayIso;
   const focusedDateTitle = useMemo(() => {
     const dt = parseIsoDate(focusedDate);
     return `${dt.getDate()} ${dt.toLocaleDateString('en-US', { month: 'long' })} - Cycle Day ${focusedPhase.dayInCycle}`;
@@ -107,17 +129,28 @@ export function PeriodCalendarSheet({
     setFocusedDate(iso);
     onSelectDate(iso);
     if (editMode) {
+      if (iso > todayIso) {
+        setFutureNotice('Future dates cannot be marked as logged period days.');
+        return;
+      }
+      setFutureNotice(null);
       await onTogglePeriodDay(iso, isPeriodDay);
+    } else {
+      setFutureNotice(null);
     }
   }
 
   return (
-    <div className="fixed inset-0 z-50 bg-[var(--fc-bg)] flex flex-col">
+    <div
+      className={`fixed inset-0 z-50 bg-[var(--fc-bg)] flex flex-col ${
+        isClosing ? 'fc-page-exit-down' : 'fc-page-rise'
+      }`}
+    >
       {/* Top Bar */}
       <header className="fc-header-bar px-4 border-b border-[var(--fc-border)] flex items-center justify-between shrink-0 bg-[var(--fc-surface)]">
         <button
           type="button"
-          onClick={onClose}
+          onClick={triggerClose}
           aria-label="Close calendar"
           className="min-h-[44px] min-w-[44px] -ml-2 flex items-center justify-center text-[var(--fc-text)] rounded-xl cursor-pointer"
         >
@@ -128,7 +161,9 @@ export function PeriodCalendarSheet({
           type="button"
           onClick={() => {
             setFocusedDate(todayIso);
+            setFutureNotice(null);
             onSelectDate(todayIso);
+            scrollToIso(todayIso, 'smooth');
           }}
           className="min-h-[36px] px-3.5 rounded-full bg-[var(--fc-surface-muted)] border border-[var(--fc-border)] hover:border-[#8357E8] text-xs font-semibold text-[var(--fc-text)] cursor-pointer"
         >
@@ -163,18 +198,36 @@ export function PeriodCalendarSheet({
       </div>
 
       {/* Vertically Scrollable Multi-Month Grid */}
-      <div className="flex-1 overflow-y-auto px-4 py-4 pb-20">
+      <div ref={scrollContainerRef} className="flex-1 overflow-y-auto px-4 py-4 pb-20">
         <div className="max-w-lg mx-auto space-y-7">
           {editMode && (
-            <div className="rounded-xl bg-[#E63946]/10 border border-[#E63946]/35 px-3.5 py-2.5 text-xs text-[var(--fc-text)] flex items-center justify-between gap-2">
-              <span>Tap any date to mark or remove a period day.</span>
-              <button
-                type="button"
-                onClick={() => void onMarkPeriodStart(focusedDate)}
-                className="underline font-bold text-[#E63946] whitespace-nowrap cursor-pointer"
-              >
-                Set Start Here
-              </button>
+            <div className="rounded-xl bg-[#E63946]/10 border border-[#E63946]/35 px-3.5 py-2.5 text-xs text-[var(--fc-text)] space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span>
+                  {isFocusedFuture
+                    ? 'Select today or an earlier date to set period start.'
+                    : 'Tap any date up to today to mark or remove a period day.'}
+                </span>
+                <button
+                  type="button"
+                  disabled={isFocusedFuture}
+                  onClick={() => {
+                    if (isFocusedFuture) return;
+                    setFutureNotice(null);
+                    void onMarkPeriodStart(focusedDate);
+                  }}
+                  className={`underline font-bold whitespace-nowrap ${
+                    isFocusedFuture
+                      ? 'text-[var(--fc-text-secondary)] opacity-50 cursor-not-allowed no-underline'
+                      : 'text-[#E63946] cursor-pointer'
+                  }`}
+                >
+                  Set Start Here
+                </button>
+              </div>
+              {futureNotice && (
+                <p className="text-[11px] font-medium text-[#E63946]">{futureNotice}</p>
+              )}
             </div>
           )}
 
@@ -216,9 +269,12 @@ export function PeriodCalendarSheet({
                   return (
                     <button
                       key={cell.iso}
+                      data-iso={cell.iso}
                       type="button"
                       onClick={() => void handleCellClick(cell.iso, isPeriodDay)}
-                      className="h-12 flex flex-col items-center justify-center relative cursor-pointer"
+                      className={`h-12 flex flex-col items-center justify-center relative cursor-pointer ${
+                        editMode && isFuture ? 'opacity-55' : ''
+                      }`}
                     >
                       <span
                         className={`w-9 h-9 rounded-full flex items-center justify-center text-xs font-mono tabular-nums font-semibold transition-all ${

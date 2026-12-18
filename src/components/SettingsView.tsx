@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   AlertTriangle,
@@ -28,6 +28,7 @@ import {
   X,
 } from 'lucide-react';
 import { addDays, isPlaceholderName, isValidIsoDate } from '../lib/cycleMath';
+import { useBackHandler } from '../lib/backHandler';
 import { loadStoredFeedback, saveStoredFeedback } from '../lib/localStore';
 import { resolveIsDark, type ThemeMode } from '../lib/themeMode';
 import { FemVerseLogo } from './FemVerseLogo';
@@ -60,6 +61,7 @@ interface SettingsViewProps {
   onDeleteAccountAndData: () => Promise<void>;
   onNotify: (message: string) => void;
   onClose: () => void;
+  isClosing?: boolean;
 }
 
 type SettingsSubScreen =
@@ -99,8 +101,51 @@ export function SettingsView({
   onDeleteAccountAndData,
   onNotify,
   onClose,
+  isClosing = false,
 }: SettingsViewProps) {
   const [subScreen, setSubScreen] = useState<SettingsSubScreen>('main');
+  const [closingSubScreen, setClosingSubScreen] = useState(false);
+  const [returningToMain, setReturningToMain] = useState(false);
+  const subCloseTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (subCloseTimerRef.current) {
+        window.clearTimeout(subCloseTimerRef.current);
+      }
+    };
+  }, []);
+
+  function openSubScreen(next: SettingsSubScreen) {
+    if (subCloseTimerRef.current) {
+      window.clearTimeout(subCloseTimerRef.current);
+      subCloseTimerRef.current = null;
+    }
+    setClosingSubScreen(false);
+    setReturningToMain(false);
+    setSubScreen(next);
+  }
+
+  function handleBackToMain() {
+    if (closingSubScreen) return;
+    setClosingSubScreen(true);
+    if (subCloseTimerRef.current) {
+      window.clearTimeout(subCloseTimerRef.current);
+    }
+    subCloseTimerRef.current = window.setTimeout(() => {
+      subCloseTimerRef.current = null;
+      setFeedbackSent(false);
+      setClosingSubScreen(false);
+      setReturningToMain(true);
+      setSubScreen('main');
+    }, 185);
+  }
+
+  const subScreenAnimClass = isClosing
+    ? 'fc-page-exit-down pointer-events-none'
+    : closingSubScreen
+      ? 'fc-page-exit-right pointer-events-none'
+      : 'fc-page-forward';
   const [infoTopic, setInfoTopic] = useState<'privacy' | 'terms' | 'medical' | 'about' | 'feedback'>('privacy');
   const [pendingGoalModal, setPendingGoalModal] = useState<UserGoal | null>(null);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
@@ -109,6 +154,25 @@ export function SettingsView({
   // Rate Us modal & persisted feedback
   const [showRateModal, setShowRateModal] = useState(false);
   const [ratingStars, setRatingStars] = useState<number>(() => loadStoredFeedback()?.stars ?? 5);
+
+  useBackHandler(showRateModal, () => {
+    setShowRateModal(false);
+  });
+
+  useBackHandler(Boolean(pendingGoalModal), () => {
+    setPendingGoalModal(null);
+  });
+
+  useBackHandler(showDeleteConfirm, () => {
+    if (!deletingAccount) setShowDeleteConfirm(false);
+  });
+
+  useBackHandler(
+    subScreen !== 'main' && subScreen !== 'general_settings' && subScreen !== 'nutrition_settings',
+    () => {
+      handleBackToMain();
+    },
+  );
 
   const resolvedProfileName = !isPlaceholderName(profile.displayName)
     ? profile.displayName.trim()
@@ -165,7 +229,7 @@ export function SettingsView({
         periodLength: Math.min(10, Math.max(2, periodLenDraft)),
       });
       onNotify('Periods Details Updated');
-      setSubScreen('main');
+      handleBackToMain();
     } finally {
       setSavingPeriods(false);
     }
@@ -178,7 +242,7 @@ export function SettingsView({
     try {
       await onUpdateProfile({ displayName: cleaned.slice(0, 40) });
       onNotify('Profile updated');
-      setSubScreen('main');
+      handleBackToMain();
     } finally {
       setSavingProfile(false);
     }
@@ -189,7 +253,7 @@ export function SettingsView({
     if (target === 'track_pregnancy') {
       setCalcMethod('lmp');
       setCalcDate(isValidIsoDate(profile.lastPeriodStart) ? profile.lastPeriodStart : addDays(todayIso, -7));
-      setSubScreen('pregnancy_calc');
+      openSubScreen('pregnancy_calc');
       return;
     }
     await onChangeGoal(target);
@@ -227,7 +291,10 @@ export function SettingsView({
           await onUpdateNutritionPrefs(next);
           onNotify('Meal plan & targets updated!');
         }}
-        onBack={() => setSubScreen('main')}
+        onBack={() => {
+          setReturningToMain(true);
+          setSubScreen('main');
+        }}
       />
     );
   }
@@ -269,11 +336,11 @@ export function SettingsView({
     ];
 
     return (
-      <div className="fixed inset-0 z-50 bg-[var(--fc-bg)] flex flex-col">
+      <div className={`fixed inset-0 z-50 bg-[var(--fc-bg)] flex flex-col ${subScreenAnimClass}`}>
         <header className="fc-header-bar px-4 border-b border-[var(--fc-border)] flex items-center gap-2 shrink-0 bg-[var(--fc-surface)]">
           <button
             type="button"
-            onClick={() => setSubScreen('main')}
+            onClick={handleBackToMain}
             aria-label="Back to settings"
             className="min-h-[44px] min-w-[44px] -ml-2 flex items-center justify-center text-[var(--fc-text)] rounded-full hover:bg-[var(--fc-surface-muted)] cursor-pointer"
           >
@@ -345,11 +412,11 @@ export function SettingsView({
   // SUB-SCREEN: Edit Profile
   if (subScreen === 'edit_profile') {
     return (
-      <div className="fixed inset-0 z-50 bg-[var(--fc-bg)] flex flex-col">
+      <div className={`fixed inset-0 z-50 bg-[var(--fc-bg)] flex flex-col ${subScreenAnimClass}`}>
         <header className="fc-header-bar px-4 border-b border-[var(--fc-border)] flex items-center gap-2 shrink-0 bg-[var(--fc-surface)]">
           <button
             type="button"
-            onClick={() => setSubScreen('main')}
+            onClick={handleBackToMain}
             aria-label="Back to settings"
             className="min-h-[44px] min-w-[44px] -ml-2 flex items-center justify-center text-[var(--fc-text)] rounded-full hover:bg-[var(--fc-surface-muted)] cursor-pointer"
           >
@@ -410,11 +477,11 @@ export function SettingsView({
   // SUB-SCREEN 1: Periods Settings
   if (subScreen === 'periods_settings') {
     return (
-      <div className="fixed inset-0 z-50 bg-[var(--fc-bg)] flex flex-col">
+      <div className={`fixed inset-0 z-50 bg-[var(--fc-bg)] flex flex-col ${subScreenAnimClass}`}>
         <header className="fc-header-bar px-4 border-b border-[var(--fc-border)] flex items-center gap-2 shrink-0 bg-[var(--fc-surface)]">
           <button
             type="button"
-            onClick={() => setSubScreen('main')}
+            onClick={handleBackToMain}
             aria-label="Back to settings"
             className="min-h-[44px] min-w-[44px] -ml-2 flex items-center justify-center text-[var(--fc-text)] rounded-full hover:bg-[var(--fc-surface-muted)] cursor-pointer"
           >
@@ -490,11 +557,11 @@ export function SettingsView({
           : 'Select IVF embryo transfer date';
 
     return (
-      <div className="fixed inset-0 z-50 bg-[var(--fc-bg)] flex flex-col">
+      <div className={`fixed inset-0 z-50 bg-[var(--fc-bg)] flex flex-col ${subScreenAnimClass}`}>
         <header className="fc-header-bar px-4 border-b border-[var(--fc-border)] flex items-center gap-2 shrink-0 bg-[var(--fc-surface)]">
           <button
             type="button"
-            onClick={() => setSubScreen('main')}
+            onClick={handleBackToMain}
             aria-label="Back to settings"
             className="min-h-[44px] min-w-[44px] -ml-2 flex items-center justify-center text-[var(--fc-text)] rounded-full hover:bg-[var(--fc-surface-muted)] cursor-pointer"
           >
@@ -607,11 +674,11 @@ export function SettingsView({
     ];
 
     return (
-      <div className="fixed inset-0 z-50 bg-[var(--fc-bg)] flex flex-col">
+      <div className={`fixed inset-0 z-50 bg-[var(--fc-bg)] flex flex-col ${subScreenAnimClass}`}>
         <header className="fc-header-bar px-4 border-b border-[var(--fc-border)] flex items-center gap-2 shrink-0 bg-[var(--fc-surface)]">
           <button
             type="button"
-            onClick={() => setSubScreen('main')}
+            onClick={handleBackToMain}
             aria-label="Back to settings"
             className="min-h-[44px] min-w-[44px] -ml-2 flex items-center justify-center text-[var(--fc-text)] rounded-full hover:bg-[var(--fc-surface-muted)] cursor-pointer"
           >
@@ -654,14 +721,11 @@ export function SettingsView({
   // SUB-SCREEN 4: Policy / Medical Disclaimer / About FemCura / Feedback
   if (subScreen === 'info') {
     return (
-      <div className="fixed inset-0 z-50 bg-[var(--fc-bg)] flex flex-col">
+      <div className={`fixed inset-0 z-50 bg-[var(--fc-bg)] flex flex-col ${subScreenAnimClass}`}>
         <header className="fc-header-bar px-4 border-b border-[var(--fc-border)] flex items-center gap-2 shrink-0 bg-[var(--fc-surface)]">
           <button
             type="button"
-            onClick={() => {
-              setFeedbackSent(false);
-              setSubScreen('main');
-            }}
+            onClick={handleBackToMain}
             aria-label="Back to settings"
             className="min-h-[44px] min-w-[44px] -ml-2 flex items-center justify-center text-[var(--fc-text)] rounded-full hover:bg-[var(--fc-surface-muted)] cursor-pointer"
           >
@@ -771,7 +835,15 @@ export function SettingsView({
 
   // MAIN SETTINGS SCREEN (Matching SettingsScreens.kt)
   return (
-    <div className="fixed inset-0 z-50 bg-[var(--fc-bg)] flex flex-col">
+    <div
+      className={`fixed inset-0 z-50 bg-[var(--fc-bg)] flex flex-col ${
+        isClosing
+          ? 'fc-page-exit-down pointer-events-none'
+          : returningToMain
+            ? 'fc-page-backward'
+            : 'fc-page-rise'
+      }`}
+    >
       <header className="fc-header-bar px-4 border-b border-[var(--fc-border)] flex items-center gap-2 shrink-0 bg-[var(--fc-surface)]">
         <button
           type="button"
@@ -827,7 +899,7 @@ export function SettingsView({
               type="button"
               onClick={() => {
                 setNameDraft(editableInitialName);
-                setSubScreen('edit_profile');
+                openSubScreen('edit_profile');
               }}
               className="min-h-[36px] px-3.5 rounded-full bg-[var(--fc-surface-muted)] border border-[var(--fc-border)] text-xs font-semibold text-[var(--fc-text)] hover:border-[#8357E8]/50 shrink-0 cursor-pointer"
             >
@@ -991,7 +1063,7 @@ export function SettingsView({
             onClick={() => {
               setCycleLenDraft(profile.cycleLength);
               setPeriodLenDraft(profile.periodLength);
-              setSubScreen('periods_settings');
+              openSubScreen('periods_settings');
             }}
             className="w-full fc-card hover:border-[#8357E8]/45 px-4 py-4 flex items-center justify-between gap-3 cursor-pointer"
           >
@@ -1018,7 +1090,7 @@ export function SettingsView({
           <div className="fc-card divide-y divide-[var(--fc-border)] overflow-hidden">
             <button
               type="button"
-              onClick={() => setSubScreen('general_settings')}
+              onClick={() => openSubScreen('general_settings')}
               className="w-full px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-[var(--fc-surface-muted)]/60 cursor-pointer"
             >
               <div className="flex items-center gap-3 min-w-0">
@@ -1035,7 +1107,7 @@ export function SettingsView({
 
             <button
               type="button"
-              onClick={() => setSubScreen('nutrition_settings')}
+              onClick={() => openSubScreen('nutrition_settings')}
               className="w-full px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-[var(--fc-surface-muted)]/60 cursor-pointer"
             >
               <div className="flex items-center gap-3 min-w-0">
@@ -1060,7 +1132,7 @@ export function SettingsView({
           <div className="fc-card divide-y divide-[var(--fc-border)] overflow-hidden">
             <button
               type="button"
-              onClick={() => setSubScreen('theme')}
+              onClick={() => openSubScreen('theme')}
               className="w-full px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-[var(--fc-surface-muted)]/60 cursor-pointer"
             >
               <div className="flex items-center gap-3 text-sm font-semibold text-[var(--fc-text)]">
@@ -1075,7 +1147,7 @@ export function SettingsView({
 
             <button
               type="button"
-              onClick={() => setSubScreen('reminders')}
+              onClick={() => openSubScreen('reminders')}
               className="w-full px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-[var(--fc-surface-muted)]/60 cursor-pointer"
             >
               <div className="flex items-center gap-3 text-sm font-semibold text-[var(--fc-text)]">
@@ -1134,7 +1206,7 @@ export function SettingsView({
                   type="button"
                   onClick={() => {
                     setInfoTopic(row.id);
-                    setSubScreen('info');
+                    openSubScreen('info');
                   }}
                   className="w-full px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-[var(--fc-surface-muted)]/60 cursor-pointer"
                 >
@@ -1168,9 +1240,9 @@ export function SettingsView({
           onClick={(e) => {
             if (e.target === e.currentTarget) setShowRateModal(false);
           }}
-          className="fixed inset-0 z-[65] bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-4 pb-[calc(16px+var(--fc-safe-bottom))] sm:pb-4"
+          className="fixed inset-0 z-[65] bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-4 pb-[calc(16px+var(--fc-safe-bottom))] sm:pb-4 fc-backdrop-in"
         >
-          <div className="w-full max-w-sm rounded-3xl bg-[var(--fc-surface)] border border-[var(--fc-border)] p-6 text-center space-y-4 shadow-2xl">
+          <div className="w-full max-w-sm rounded-3xl bg-[var(--fc-surface)] border border-[var(--fc-border)] p-6 text-center space-y-4 shadow-2xl fc-sheet-up">
             <div className="flex justify-center">
               <FemVerseLogo size={48} />
             </div>
@@ -1234,9 +1306,9 @@ export function SettingsView({
           onClick={(e) => {
             if (e.target === e.currentTarget) setPendingGoalModal(null);
           }}
-          className="fixed inset-0 z-[60] bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center"
+          className="fixed inset-0 z-[60] bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center fc-backdrop-in"
         >
-          <div className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-[var(--fc-surface)] border-t sm:border border-[var(--fc-border)] overflow-hidden shadow-2xl">
+          <div className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-[var(--fc-surface)] border-t sm:border border-[var(--fc-border)] overflow-hidden shadow-2xl fc-sheet-up">
             <div className="p-6 pb-5 fc-gradient text-white relative text-center space-y-3">
               <button
                 type="button"
@@ -1321,9 +1393,9 @@ export function SettingsView({
           onClick={(e) => {
             if (!deletingAccount && e.target === e.currentTarget) setShowDeleteConfirm(false);
           }}
-          className="fixed inset-0 z-[65] bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-4 pb-[calc(16px+var(--fc-safe-bottom))] sm:pb-4"
+          className="fixed inset-0 z-[65] bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-4 pb-[calc(16px+var(--fc-safe-bottom))] sm:pb-4 fc-backdrop-in"
         >
-          <div className="w-full max-w-sm rounded-3xl bg-[var(--fc-surface)] border border-[#E63946]/35 p-6 space-y-4 shadow-2xl">
+          <div className="w-full max-w-sm rounded-3xl bg-[var(--fc-surface)] border border-[#E63946]/35 p-6 space-y-4 shadow-2xl fc-sheet-up">
             <div className="w-12 h-12 rounded-full bg-[#E63946]/12 border border-[#E63946]/30 text-[#E63946] flex items-center justify-center mx-auto">
               <AlertTriangle className="w-6 h-6" />
             </div>

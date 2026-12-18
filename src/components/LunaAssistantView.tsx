@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiUrl } from '../lib/apiBase';
+import { useBackHandler } from '../lib/backHandler';
 import { FEMCURA_MEDIA } from '../lib/femcuraMedia';
 import type { CyclePhaseInfo, LunaMessage, PregnancyStageInfo, UserProfile } from '../types';
 
@@ -275,11 +276,14 @@ export function LunaAssistantView({
     const vv = window.visualViewport;
     if (!vv) return;
 
-    const baselineHeight = window.innerHeight;
+    let maxHeight = Math.max(window.innerHeight, Math.round(vv.height));
     const syncViewport = () => {
       const h = Math.round(vv.height);
+      const innerH = window.innerHeight;
+      if (innerH > maxHeight) maxHeight = innerH;
+      if (h > maxHeight) maxHeight = h;
       setViewportHeight(h);
-      const isKb = baselineHeight - h > 110;
+      const isKb = maxHeight - h > 110;
       setKeyboardOpen(isKb);
       if (isKb) {
         // Keep viewport pinned to top so iOS/Android doesn't scroll header out of view
@@ -290,12 +294,21 @@ export function LunaAssistantView({
       }
     };
 
+    const handleOrientation = () => {
+      window.setTimeout(() => {
+        maxHeight = Math.max(window.innerHeight, Math.round(vv.height));
+        syncViewport();
+      }, 220);
+    };
+
     syncViewport();
     vv.addEventListener('resize', syncViewport);
     vv.addEventListener('scroll', syncViewport);
+    window.addEventListener('orientationchange', handleOrientation);
     return () => {
       vv.removeEventListener('resize', syncViewport);
       vv.removeEventListener('scroll', syncViewport);
+      window.removeEventListener('orientationchange', handleOrientation);
     };
   }, []);
 
@@ -390,7 +403,9 @@ export function LunaAssistantView({
     };
     rec.onend = () => {
       setIsListening(false);
-      if (forVoiceCall && voiceStatus === 'listening') setVoiceStatus('idle');
+      if (forVoiceCall) {
+        setVoiceStatus((prev) => (prev === 'listening' ? 'idle' : prev));
+      }
     };
     recognitionRef.current = rec;
     try {
@@ -569,6 +584,9 @@ export function LunaAssistantView({
     setVoiceStatus('idle');
     setVoiceCallOpen(false);
   }
+
+  useBackHandler(showHistory, () => setShowHistory(false));
+  useBackHandler(voiceCallOpen, closeVoiceCall);
 
   const greetingName = displayName?.trim() ? displayName.trim() : 'there';
 
@@ -816,7 +834,7 @@ export function LunaAssistantView({
 
       {/* Designer Voice Call Screen Overlay */}
       {voiceCallOpen && (
-        <div className="fixed inset-0 z-[70] bg-[var(--fc-bg)] flex flex-col items-center justify-between px-6 pt-[calc(24px+var(--fc-safe-top))] pb-[calc(32px+var(--fc-safe-bottom))]">
+        <div className="fixed inset-0 z-[70] bg-[var(--fc-bg)] flex flex-col items-center justify-between px-6 pt-[calc(24px+var(--fc-safe-top))] pb-[calc(32px+var(--fc-safe-bottom))] fc-page-rise">
           <div className="w-full max-w-md flex items-center justify-between">
             <div>
               <div className="text-xs font-bold uppercase tracking-wider text-[#8357E8] dark:text-[#C4B5FD]">
@@ -941,11 +959,11 @@ export function LunaAssistantView({
       {showHistory && (
         <div
           onClick={() => setShowHistory(false)}
-          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center"
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center fc-backdrop-in"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full sm:max-w-md max-h-[80dvh] rounded-t-3xl sm:rounded-3xl bg-[var(--fc-surface)] border-t sm:border border-[var(--fc-border)] flex flex-col overflow-hidden shadow-2xl"
+            className="w-full sm:max-w-md max-h-[80dvh] rounded-t-3xl sm:rounded-3xl bg-[var(--fc-surface)] border-t sm:border border-[var(--fc-border)] flex flex-col overflow-hidden shadow-2xl fc-sheet-up"
           >
             <div className="px-5 py-4 border-b border-[var(--fc-border)] flex items-center justify-between">
               <h3 className="font-display text-xl text-[var(--fc-text)]">Conversation History</h3>

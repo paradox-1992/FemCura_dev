@@ -1,6 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Calendar, MessageCircleHeart, Sparkles } from 'lucide-react';
+import {
+  ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
+  MessageCircleHeart,
+  Sparkles,
+} from 'lucide-react';
 import { getPregnancyWeekDetail, type PregnancyWeekDetail } from '../data/pregnancyWeeks';
+import { useBackHandler } from '../lib/backHandler';
+import { useSmoothClose } from '../lib/useSmoothClose';
 
 interface StageIllustrationProps {
   stage: PregnancyWeekDetail['stageVisual'];
@@ -144,10 +152,20 @@ export function PregnancyGrowthExplorer({
   onAskLuna,
   onClose,
 }: PregnancyGrowthExplorerProps) {
-  const [selectedWeek, setSelectedWeek] = useState<number>(
-    Math.min(42, Math.max(1, initialWeek)),
-  );
+  const clampedInitialWeek = Math.min(42, Math.max(1, initialWeek));
+  const [selectedWeek, setSelectedWeek] = useState<number>(clampedInitialWeek);
+  const [weekDir, setWeekDir] = useState<'forward' | 'backward'>('forward');
   const activePillRef = useRef<HTMLButtonElement>(null);
+  const { isClosing, triggerClose } = useSmoothClose(onClose, 195);
+
+  useBackHandler(true, triggerClose);
+
+  function goToWeek(target: number) {
+    const next = Math.min(42, Math.max(1, target));
+    if (next === selectedWeek) return;
+    setWeekDir(next > selectedWeek ? 'forward' : 'backward');
+    setSelectedWeek(next);
+  }
 
   useEffect(() => {
     activePillRef.current?.scrollIntoView({
@@ -160,12 +178,16 @@ export function PregnancyGrowthExplorer({
   const detail = getPregnancyWeekDetail(selectedWeek);
 
   return (
-    <div className="fixed inset-0 z-50 bg-[var(--fc-bg)] flex flex-col">
+    <div
+      className={`fixed inset-0 z-50 bg-[var(--fc-bg)] flex flex-col ${
+        isClosing ? 'fc-page-exit-down' : 'fc-page-rise'
+      }`}
+    >
       {/* Top Bar */}
       <header className="fc-header-bar px-4 flex items-center justify-between shrink-0 bg-[var(--fc-surface)] border-b border-[var(--fc-border)]">
         <button
           type="button"
-          onClick={onClose}
+          onClick={triggerClose}
           aria-label="Back to Pregnancy"
           className="min-h-[44px] min-w-[44px] -ml-2 flex items-center justify-center text-[var(--fc-text)] rounded-xl cursor-pointer"
         >
@@ -174,9 +196,19 @@ export function PregnancyGrowthExplorer({
         <h1 className="font-display text-lg font-medium text-[var(--fc-text)]">
           Growth: Week {selectedWeek}
         </h1>
-        <span className="min-w-[40px] flex justify-end text-[var(--fc-text-secondary)]">
-          <Calendar className="w-5 h-5" />
-        </span>
+        {selectedWeek !== clampedInitialWeek ? (
+          <button
+            type="button"
+            onClick={() => goToWeek(clampedInitialWeek)}
+            className="min-h-[34px] px-3 rounded-full bg-[#8357E8]/12 border border-[#8357E8]/35 text-[11px] font-semibold text-[#8357E8] dark:text-[#C4B5FD] whitespace-nowrap cursor-pointer"
+          >
+            Wk {clampedInitialWeek}
+          </button>
+        ) : (
+          <span className="min-h-[34px] px-3 rounded-full bg-[var(--fc-surface-muted)] text-[11px] font-semibold text-[var(--fc-text-secondary)] inline-flex items-center whitespace-nowrap">
+            Current
+          </span>
+        )}
       </header>
 
       {/* Horizontally Scrollable Week 1..42 Pill Selector */}
@@ -190,7 +222,7 @@ export function PregnancyGrowthExplorer({
                 key={wk}
                 ref={active ? activePillRef : undefined}
                 type="button"
-                onClick={() => setSelectedWeek(wk)}
+                onClick={() => goToWeek(wk)}
                 className={`shrink-0 min-h-[38px] px-4 rounded-full text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
                   active
                     ? 'fc-gradient text-white shadow-sm'
@@ -206,43 +238,75 @@ export function PregnancyGrowthExplorer({
 
       {/* Main Scrollable Stage Illustration + Bottom Editorial Guide */}
       <div className="flex-1 overflow-y-auto flex flex-col justify-between">
-        <div className="py-7 sm:py-9 flex flex-col items-center justify-center gap-2 shrink-0 fc-gradient text-white">
-          <PregnancyStageVisual stage={detail.stageVisual} size="explorer" />
+        <div className="py-7 sm:py-9 px-4 flex flex-col items-center justify-center gap-3 shrink-0 fc-gradient text-white">
+          <div className="w-full max-w-md flex items-center justify-between gap-2">
+            <button
+              type="button"
+              disabled={selectedWeek <= 1}
+              onClick={() => goToWeek(selectedWeek - 1)}
+              aria-label="Previous week"
+              className="w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center text-white shrink-0 transition-colors cursor-pointer"
+            >
+              <ChevronLeft className="w-5 h-5" />
+            </button>
+
+            <div
+              key={`visual-${selectedWeek}`}
+              className={weekDir === 'forward' ? 'fc-page-forward' : 'fc-page-backward'}
+            >
+              <PregnancyStageVisual stage={detail.stageVisual} size="explorer" />
+            </div>
+
+            <button
+              type="button"
+              disabled={selectedWeek >= 42}
+              onClick={() => goToWeek(selectedWeek + 1)}
+              aria-label="Next week"
+              className="w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center text-white shrink-0 transition-colors cursor-pointer"
+            >
+              <ChevronRight className="w-5 h-5" />
+            </button>
+          </div>
           <div className="text-xs font-mono font-semibold text-white/95 tabular-nums bg-white/15 backdrop-blur-xs px-3.5 py-1 rounded-full border border-white/20">
             Trimester {detail.trimester} · {detail.approxSize} ({detail.lengthCm})
           </div>
         </div>
 
         {/* Bottom Editorial Sheet */}
-        <div className="flex-1 bg-[var(--fc-surface)] border-t border-[var(--fc-border)] rounded-t-[28px] -mt-4 relative z-10 px-5 py-6 max-w-2xl w-full mx-auto space-y-5 shadow-lg">
+        <div className="flex-1 bg-[var(--fc-surface)] border-t border-[var(--fc-border)] rounded-t-[28px] -mt-4 relative z-10 px-5 pt-6 pb-[calc(28px+var(--fc-safe-bottom))] max-w-2xl w-full mx-auto space-y-5 shadow-lg">
           <div className="w-10 h-1 rounded-full bg-[var(--fc-border)] mx-auto -mt-1" />
 
-          <div className="space-y-2">
-            <h2 className="font-display text-2xl font-medium text-[var(--fc-text)] leading-snug">
-              Week {detail.week} of Pregnancy: {detail.title}
-            </h2>
-            <p className="text-sm text-[var(--fc-text-secondary)] leading-relaxed">
-              {detail.summary}
-            </p>
-          </div>
-
-          <div className="space-y-2 pt-3 border-t border-[var(--fc-border)]">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-[#8357E8] dark:text-[#C4B5FD]">
-              Your Body This Week
-            </h3>
-            <p className="text-sm text-[var(--fc-text-secondary)] leading-relaxed">
-              {detail.bodyChanges}
-            </p>
-          </div>
-
-          <div className="rounded-2xl bg-[#2BB3A3]/10 border border-[#2BB3A3]/35 p-4 space-y-1.5">
-            <div className="text-xs font-bold text-[#1E9E6A] dark:text-[#2BB3A3] inline-flex items-center gap-1.5">
-              <Sparkles className="w-3.5 h-3.5" />
-              Prenatal Nutrition Focus
+          <div
+            key={`detail-${selectedWeek}`}
+            className={`space-y-5 ${weekDir === 'forward' ? 'fc-page-forward' : 'fc-page-backward'}`}
+          >
+            <div className="space-y-2">
+              <h2 className="font-display text-2xl font-medium text-[var(--fc-text)] leading-snug">
+                Week {detail.week} of Pregnancy: {detail.title}
+              </h2>
+              <p className="text-sm text-[var(--fc-text-secondary)] leading-relaxed">
+                {detail.summary}
+              </p>
             </div>
-            <p className="text-xs sm:text-sm text-[var(--fc-text)] leading-relaxed">
-              {detail.nutritionTip}
-            </p>
+
+            <div className="space-y-2 pt-3 border-t border-[var(--fc-border)]">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-[#8357E8] dark:text-[#C4B5FD]">
+                Your Body This Week
+              </h3>
+              <p className="text-sm text-[var(--fc-text-secondary)] leading-relaxed">
+                {detail.bodyChanges}
+              </p>
+            </div>
+
+            <div className="rounded-2xl bg-[#2BB3A3]/10 border border-[#2BB3A3]/35 p-4 space-y-1.5">
+              <div className="text-xs font-bold text-[#1E9E6A] dark:text-[#2BB3A3] inline-flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5" />
+                Prenatal Nutrition Focus
+              </div>
+              <p className="text-xs sm:text-sm text-[var(--fc-text)] leading-relaxed">
+                {detail.nutritionTip}
+              </p>
+            </div>
           </div>
 
           <button
