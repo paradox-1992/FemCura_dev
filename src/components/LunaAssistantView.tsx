@@ -9,11 +9,16 @@ import {
   PhoneCall,
   PhoneOff,
   Plus,
+  RotateCcw,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
-import { apiUrl } from '../lib/apiBase';
+import {
+  loadSavedConversationId,
+  saveConversationId,
+  sendPeriodChat,
+} from '../lib/periodBackendApi';
 import { useBackHandler } from '../lib/backHandler';
 import { FEMCURA_MEDIA } from '../lib/femcuraMedia';
 import type { CyclePhaseInfo, LunaMessage, PregnancyStageInfo, UserProfile } from '../types';
@@ -175,12 +180,19 @@ function FormattedAssistantMessage({ content }: { content: string }) {
   return <Fragment>{blocks}</Fragment>;
 }
 
+function formatCountdown(seconds: number): string {
+  const safe = Math.max(0, Math.ceil(seconds));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  if (mins === 0) return `${secs}s`;
+  return `${mins}:${secs.toString().padStart(2, '0')}`;
+}
+
 export function LunaAssistantView({
   profile,
   displayName,
   cyclePhase,
   pregnancy,
-  contextSummary,
   messages,
   initialPrompt,
   onConsumeInitialPrompt,
@@ -188,10 +200,15 @@ export function LunaAssistantView({
   onSaveTurn,
 }: LunaAssistantViewProps) {
   const [input, setInput] = useState('');
-  const [streamingText, setStreamingText] = useState('');
   const [pendingUserText, setPendingUserText] = useState('');
   const [isSending, setIsSending] = useState(false);
   const [errorText, setErrorText] = useState('');
+  const [conversationId, setConversationId] = useState<string | null>(() =>
+    loadSavedConversationId(),
+  );
+  const [rateLimitRemainingSec, setRateLimitRemainingSec] = useState(0);
+  const [retryableQuestion, setRetryableQuestion] = useState<string | null>(null);
+  const [retryableWasExpired, setRetryableWasExpired] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   // Start at 0 so returning to Chat tab preserves the visible ongoing conversation
   const [sessionStartIndex, setSessionStartIndex] = useState<number>(0);
@@ -323,7 +340,15 @@ export function LunaAssistantView({
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [activeMessages.length, streamingText, pendingUserText]);
+  }, [activeMessages.length, isSending, pendingUserText, errorText]);
+
+  useEffect(() => {
+    if (rateLimitRemainingSec <= 0) return;
+    const timer = window.setInterval(() => {
+      setRateLimitRemainingSec((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [rateLimitRemainingSec]);
 
   useEffect(() => {
     return () => {
@@ -432,144 +457,125 @@ export function LunaAssistantView({
     startSpeechCapture(false);
   }
 
-  async function sendQuestion(questionText: string, fromVoiceCall = false) {
+  function handleStartNewChat() {
+    setSessionStartIndex(messages.length);
+    setConversationId(null);
+    saveConversationId(null);
+    setErrorText('');
+    setRetryableQuestion(null);
+    setRetryableWasExpired(false);
+  }
+
+  async function sendQuestion(
+    questionText: string,
+    fromVoiceCall = false,
+    forceFreshConversation = false,
+  ) {
     const trimmed = questionText.trim();
-    if (!trimmed || isSending) return;
+    if (!trimmed || isSending || rateLimitRemainingSec > 0) return;
 
     setIsSending(true);
     setErrorText('');
+    setRetryableQuestion(null);
+    setRetryableWasExpired(false);
     setInput('');
     setPendingUserText(trimmed);
-    setStreamingText('');
     if (fromVoiceCall) {
       setVoiceStatus('thinking');
       setVoiceLastReply('');
     }
 
     try {
-      const response = await fetch(apiUrl('/api/luna/chat'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          message: trimmed,
-          contextSummary,
-          history: messages.slice(-8).map((m) => ({ role: m.role, content: m.content })),
-        }),
-      });
+      const result = await sendPeriodChat(
+        trimmed,
+        forceFreshConversation ? null : conversationId,
+      );
 
-      if (!response.ok) {
-        const errPayload = await response.json().catch(() => ({}));
-        throw new Error(errPayload.error || 'Aria could not respond right now.');
-      }
+      if (result.ok) {
+        if (result.conversationId) {
+          setConversationId(result.conversationId);
+          saveConversationId(result.conversationId);
+        }
 
-      const contentType = response.headers.get('content-type') || '';
-      if (!contentType.includes('text/event-stream')) {
-        throw new Error(
-          'Aria could not reach the FemCura AI server. Please check your connection and try again.',
-        );
-      }
-
-      if (!response.body) {
-        throw new Error('Streaming response body unavailable.');
-      }
-
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-      let fullReply = '';
-      let streamDone = false;
-
-      const processChunk = (chunk: string) => {
-        const line = chunk.trim();
-        if (!line.startsWith('data:')) return;
-        const payloadStr = line.slice(5).trim();
-        if (!payloadStr) return;
-        const parsed = JSON.parse(payloadStr) as {
-          delta?: string;
-          done?: boolean;
-          error?: string;
+        const finalText = result.reply.trim();
+        const now = Date.now();
+        const userMsg: LunaMessage = {
+          id: `msg_${now}_u`,
+          userId: profile.userId,
+          role: 'user',
+          content: trimmed,
+          phaseContext: stageLabel,
+          createdAtMs: now,
         };
-        if (parsed.error) {
-          throw new Error(parsed.error);
-        }
-        if (parsed.delta) {
-          fullReply += parsed.delta;
-          setStreamingText(fullReply);
-          if (fromVoiceCall) setVoiceLastReply(fullReply);
-        }
-        if (parsed.done) {
-          streamDone = true;
-        }
-      };
+        const assistantMsg: LunaMessage = {
+          id: result.messageId || `msg_${now + 1}_a`,
+          userId: profile.userId,
+          role: 'assistant',
+          content: finalText,
+          phaseContext: stageLabel,
+          createdAtMs: now + 1,
+        };
 
-      while (!streamDone) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
+        setPendingUserText('');
+        setIsSending(false);
+        void Promise.resolve(onSaveTurn(userMsg, assistantMsg)).catch((saveErr) => {
+          console.warn('Failed to persist Aria chat turn:', saveErr);
+        });
 
-        const parts = buffer.split('\n\n');
-        buffer = parts.pop() ?? '';
-
-        for (const chunk of parts) {
-          processChunk(chunk);
-          if (streamDone) break;
+        if (fromVoiceCall) {
+          setVoiceLastReply(finalText);
+          if (voiceSpeaker) {
+            speakText(finalText);
+          } else {
+            setVoiceStatus('idle');
+          }
         }
-      }
-      if (!streamDone && buffer.trim()) {
-        processChunk(buffer);
-      }
-      if (streamDone) {
-        reader.cancel().catch(() => undefined);
+        return;
       }
 
-      const finalText = fullReply.trim();
-      if (!finalText) {
-        throw new Error('Aria did not receive a reply. Please try sending your message again.');
+      let msg = 'Unable to reach Aria right now.';
+      if (result.kind === 'conversation_gone') {
+        setConversationId(null);
+        saveConversationId(null);
+        msg = 'This previous conversation expired. Start a fresh chat to send your message.';
+        setRetryableQuestion(trimmed);
+        setRetryableWasExpired(true);
+      } else if (result.kind === 'rate_limited') {
+        setRateLimitRemainingSec(result.retryAfterSeconds);
+        msg = `Hourly chat limit reached. You can send another message in ${formatCountdown(result.retryAfterSeconds)}.`;
+      } else if (result.kind === 'unavailable') {
+        msg = 'Aria is temporarily unavailable. Nothing was lost — please try again.';
+        setRetryableQuestion(trimmed);
+      } else if (result.kind === 'unauthorized') {
+        msg = result.message;
+      } else if (result.kind === 'invalid_input') {
+        msg = result.message;
+      } else if (result.kind === 'offline') {
+        msg = 'No internet connection. Check your network and try again.';
+        setRetryableQuestion(trimmed);
+      } else if (result.kind === 'timeout') {
+        msg = 'Aria took too long to reply. Please try again.';
+        setRetryableQuestion(trimmed);
+      } else {
+        msg = `Something went wrong while reaching Aria.${result.requestId ? ` (ref ${result.requestId})` : ''}`;
+        setRetryableQuestion(trimmed);
       }
-      const now = Date.now();
-      const userMsg: LunaMessage = {
-        id: `msg_${now}_u`,
-        userId: profile.userId,
-        role: 'user',
-        content: trimmed,
-        phaseContext: stageLabel,
-        createdAtMs: now,
-      };
-      const assistantMsg: LunaMessage = {
-        id: `msg_${now + 1}_a`,
-        userId: profile.userId,
-        role: 'assistant',
-        content: finalText,
-        phaseContext: stageLabel,
-        createdAtMs: now + 1,
-      };
 
-      // Clear streaming state and unlock composer immediately; persist turn in background
-      // so slow mobile/Firestore writes never freeze the chat with "preparing your guidance...".
-      setPendingUserText('');
-      setStreamingText('');
-      setIsSending(false);
-      void Promise.resolve(onSaveTurn(userMsg, assistantMsg)).catch((saveErr) => {
-        console.warn('Failed to persist Aria chat turn:', saveErr);
-      });
-
-      if (fromVoiceCall) {
-        setVoiceLastReply(finalText);
-        if (voiceSpeaker) {
-          speakText(finalText);
-        } else {
-          setVoiceStatus('idle');
-        }
-      }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to reach Aria.';
       setErrorText(msg);
       if (fromVoiceCall) {
         setVoiceLastReply(msg);
         setVoiceStatus('idle');
       }
       setPendingUserText('');
-      setStreamingText('');
+    } catch {
+      const msg = 'Unable to reach Aria right now. Please try again.';
+      setErrorText(msg);
+      setRetryableQuestion(trimmed);
+      if (fromVoiceCall) {
+        setVoiceLastReply(msg);
+        setVoiceStatus('idle');
+      }
+      setPendingUserText('');
     } finally {
       setIsSending(false);
     }
@@ -627,12 +633,13 @@ export function LunaAssistantView({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          {activeMessages.length > 0 && (
+          {(activeMessages.length > 0 || conversationId) && (
             <button
               type="button"
-              onClick={() => setSessionStartIndex(messages.length)}
+              disabled={isSending}
+              onClick={handleStartNewChat}
               aria-label="Start new conversation"
-              className="min-h-[38px] px-3 rounded-full bg-[var(--fc-surface)] border border-[var(--fc-border)] text-xs font-semibold text-[var(--fc-text)] hover:bg-[var(--fc-surface-muted)] inline-flex items-center gap-1 cursor-pointer"
+              className="min-h-[38px] px-3 rounded-full bg-[var(--fc-surface)] border border-[var(--fc-border)] text-xs font-semibold text-[var(--fc-text)] hover:bg-[var(--fc-surface-muted)] disabled:opacity-45 inline-flex items-center gap-1 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               New
@@ -698,9 +705,9 @@ export function LunaAssistantView({
                 <button
                   key={item.full}
                   type="button"
-                  disabled={isSending}
+                  disabled={isSending || rateLimitRemainingSec > 0}
                   onClick={() => void sendQuestion(item.full)}
-                  className="w-full text-left px-4 py-3.5 min-h-[54px] fc-card hover:border-[#8357E8]/55 text-sm text-[var(--fc-text)] leading-snug transition-colors cursor-pointer"
+                  className="w-full text-left px-4 py-3.5 min-h-[54px] fc-card hover:border-[#8357E8]/55 disabled:opacity-50 text-sm text-[var(--fc-text)] leading-snug transition-colors cursor-pointer"
                 >
                   {item.prefix}
                   <span className="fc-gradient-text font-bold">{item.highlight}</span>
@@ -710,7 +717,7 @@ export function LunaAssistantView({
             </div>
 
             <p className="text-[11px] text-[var(--fc-text-secondary)] max-w-sm leading-relaxed pt-1">
-              Educational wellness guidance tailored to your logged cycle and nutrition—not a substitute for clinical medical care.
+              General wellness information only, not medical advice. Always consult a healthcare professional for medical concerns.
             </p>
           </div>
         ) : (
@@ -753,23 +760,39 @@ export function LunaAssistantView({
             {isSending && (
               <div className="flex flex-col items-start">
                 <div className="max-w-[88%] rounded-[20px] px-4 py-3 text-sm leading-relaxed bg-[var(--fc-surface)] border border-[var(--fc-border)] text-[var(--fc-text)] break-words">
-                  {streamingText ? (
-                    <FormattedAssistantMessage content={streamingText} />
-                  ) : (
-                    <span className="inline-flex items-center gap-2 text-[#8357E8] dark:text-[#C4B5FD]">
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      Aria is preparing your guidance...
-                    </span>
-                  )}
+                  <span className="inline-flex items-center gap-2 text-[#8357E8] dark:text-[#C4B5FD]">
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    Aria is typing...
+                  </span>
                 </div>
               </div>
             )}
           </div>
         )}
 
-        {errorText && (
-          <div className="text-xs text-[#E63946] bg-[#E63946]/10 border border-[#E63946]/30 rounded-2xl px-4 py-3">
-            {errorText}
+        {rateLimitRemainingSec > 0 && (
+          <div className="text-xs text-[#D96B38] dark:text-[#FF9E6D] bg-[#FF9E6D]/12 border border-[#FF9E6D]/35 rounded-2xl px-4 py-3 flex items-center justify-between gap-2">
+            <span>Hourly chat limit reached. Please wait before sending again.</span>
+            <span className="font-mono font-bold tabular-nums shrink-0">
+              {formatCountdown(rateLimitRemainingSec)}
+            </span>
+          </div>
+        )}
+
+        {errorText && rateLimitRemainingSec === 0 && (
+          <div className="text-xs text-[#E63946] bg-[#E63946]/10 border border-[#E63946]/30 rounded-2xl px-4 py-3 space-y-2.5">
+            <p className="leading-relaxed">{errorText}</p>
+            {retryableQuestion && (
+              <button
+                type="button"
+                disabled={isSending}
+                onClick={() => void sendQuestion(retryableQuestion, false, retryableWasExpired)}
+                className="min-h-[34px] px-3.5 rounded-full bg-[#E63946] hover:bg-[#D12B38] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                {retryableWasExpired ? 'Start fresh & resend' : 'Try again'}
+              </button>
+            )}
           </div>
         )}
         <div ref={bottomRef} className="h-1" />
@@ -818,16 +841,21 @@ export function LunaAssistantView({
 
           <button
             type="submit"
-            disabled={isSending || !input.trim()}
+            disabled={isSending || rateLimitRemainingSec > 0 || !input.trim()}
             aria-label="Send message to Aria"
             className="w-[50px] h-[50px] flex items-center justify-center rounded-full fc-gradient hover:opacity-95 disabled:opacity-40 text-white transition-opacity shrink-0 shadow-md shadow-[#8357E8]/25 cursor-pointer"
           >
-            <ArrowUp className="w-5 h-5" />
+            {isSending ? <Loader2 className="w-5 h-5 animate-spin" /> : <ArrowUp className="w-5 h-5" />}
           </button>
         </form>
+        {input.length > 1700 && (
+          <div className="text-[10px] font-mono text-right text-[var(--fc-text-secondary)] pt-1 pr-2">
+            {input.length}/2000
+          </div>
+        )}
         {!keyboardOpen && (activeMessages.length > 0 || pendingUserText) && (
           <p className="text-[10px] text-[var(--fc-text-secondary)] text-center pt-1.5 leading-snug">
-            Aria provides educational wellness information only and is not a substitute for professional medical advice.
+            General wellness information only, not medical advice.
           </p>
         )}
       </div>
@@ -855,7 +883,7 @@ export function LunaAssistantView({
           <div className="flex flex-col items-center text-center space-y-6 max-w-md w-full">
             <button
               type="button"
-              disabled={voiceMuted || voiceStatus === 'thinking'}
+              disabled={voiceMuted || voiceStatus === 'thinking' || rateLimitRemainingSec > 0}
               onClick={() => {
                 if (isListening) {
                   recognitionRef.current?.stop();

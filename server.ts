@@ -71,7 +71,7 @@ async function startServer() {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
       res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization,X-User-Id');
       if (req.method === 'OPTIONS') {
         return res.sendStatus(204);
       }
@@ -82,6 +82,65 @@ async function startServer() {
   // Health check
   app.get('/api/health', (_req, res) => {
     res.json({ status: 'ok' });
+  });
+
+  // Company AWS Period Chatbot & Food Photo Backend Pass-Through Proxy (avoids browser CORS blocks)
+  const AWS_BACKEND_BASE_URL = (
+    process.env.BACKEND_BASE_URL ||
+    process.env.VITE_BACKEND_BASE_URL ||
+    'https://0sez8z2d1a.execute-api.us-east-1.amazonaws.com/v1'
+  ).replace(/\/+$/, '');
+
+  async function forwardToCompanyBackend(
+    endpoint: '/chat' | '/food',
+    req: express.Request,
+    res: express.Response,
+  ) {
+    try {
+      const upstreamHeaders: Record<string, string> = {
+        'Content-Type': 'application/json',
+      };
+      const authHeader = req.headers.authorization;
+      if (typeof authHeader === 'string' && authHeader.trim()) {
+        upstreamHeaders.Authorization = authHeader.trim();
+      }
+      const userIdHeader = req.headers['x-user-id'];
+      if (typeof userIdHeader === 'string' && userIdHeader.trim()) {
+        upstreamHeaders['X-User-Id'] = userIdHeader.trim();
+      }
+
+      const upstreamRes = await fetch(`${AWS_BACKEND_BASE_URL}${endpoint}`, {
+        method: 'POST',
+        headers: upstreamHeaders,
+        body: JSON.stringify(req.body ?? {}),
+        signal: AbortSignal.timeout(35_000),
+      });
+
+      const retryAfter = upstreamRes.headers.get('retry-after');
+      if (retryAfter) {
+        res.setHeader('Retry-After', retryAfter);
+      }
+      const contentType = upstreamRes.headers.get('content-type') || 'application/json';
+      res.setHeader('Content-Type', contentType);
+      const rawBody = await upstreamRes.text();
+      return res.status(upstreamRes.status).send(rawBody);
+    } catch (err) {
+      const isTimeout =
+        err instanceof Error &&
+        (err.name === 'TimeoutError' || err.name === 'AbortError' || /timeout/i.test(err.message));
+      if (isTimeout) {
+        return res.status(504).json({ error: 'The backend took too long to respond. Please try again.' });
+      }
+      return res.status(503).json({ error: 'Unable to reach the backend service right now.' });
+    }
+  }
+
+  app.post('/api/backend/chat', (req, res) => {
+    void forwardToCompanyBackend('/chat', req, res);
+  });
+
+  app.post('/api/backend/food', (req, res) => {
+    void forwardToCompanyBackend('/food', req, res);
   });
 
   // 1. Luna AI Health & Cycle-Synced Nutrition Assistant (Streaming SSE)

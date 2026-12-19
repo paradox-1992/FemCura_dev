@@ -1,5 +1,5 @@
 {
-  "appId": "com.femcura.app",
+  "appId": "com.eyeserv.period.tracker",
   "appName": "FemCura",
   "webDir": "dist",
   "server": {

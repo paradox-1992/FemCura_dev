@@ -1,11 +1,12 @@
 # Building the FemCura Android APK (GitHub + Capacitor + Android Studio)
 
-This repository is pre-configured for **Capacitor** (`com.femcura.app` / `FemCura`) with CORS support on the Express API and `VITE_API_BASE_URL` support so Aria AI chat and meal scanning work inside the Android APK.
+This repository is pre-configured for **Capacitor** (`com.eyeserv.period.tracker` / `FemCura`) and connected to the company **AWS production backend** for Aria chat (`/v1/chat`) and food photo calorie estimation (`/v1/food`).
+
+Inside the Android APK, requests go **directly to AWS** over native `CapacitorHttp` (zero CORS restrictions and no AI Studio server dependency). In web browsers, requests pass through the built-in Express proxy (`/api/backend/*`) so AWS API Gateway CORS does not block browser requests.
 
 ## Prerequisites
 - **Node.js 20+**
 - **Android Studio** (with Android SDK & JDK 17+)
-- **Published FemCura backend URL** (publish the app in AI Studio first so `/api/luna/chat`, `/api/nutrition/analyze-meal`, and `/api/nutrition/meal-plan` stay live for the APK)
 
 ## Step-by-Step Instructions
 
@@ -17,12 +18,19 @@ npm install
 npm install @capacitor/core @capacitor/cli @capacitor/android
 ```
 
-### 2. Live Backend URL (Already Configured)
-Packaged Capacitor APK builds automatically connect to your published FemCura backend at `https://femcura.ai.studio` for Aria AI chat, meal photo scanning, and AI meal plans.
-If you ever want to point a build at a different server, create a `.env` file in the project root:
+### 2. Configure Backend & Auth Mode (`.env`)
+By default, FemCura points to the live AWS backend in **Open Mode** (sending a stable per-install `X-User-Id` UUID header):
 ```env
-VITE_API_BASE_URL="https://femcura.ai.studio"
+VITE_BACKEND_BASE_URL="https://0sez8z2d1a.execute-api.us-east-1.amazonaws.com/v1"
+VITE_BACKEND_AUTH_MODE="open"
 ```
+
+When switching to **Production Firebase Mode** (after the backend switches from Open Mode to Firebase Auth verification):
+1. Set `VITE_BACKEND_AUTH_MODE="firebase"` in `.env` before running `npm run build`.
+2. FemCura will automatically attach `Authorization: Bearer <Firebase ID token>` and refresh expired tokens once on `401`.
+3. Update `firebase-applet-config.json` (web SDK config) and `android/app/google-services.json` (Android SDK config) to use the company Firebase project **`namcloudbackup`** so issued ID tokens match the AWS backend verifier.
+
+> **Note for static web hosting (without `server.ts`):** If you host the web `dist/` bundle statically without Node/Express, ask the backend team to enable CORS headers on AWS API Gateway (`OPTIONS` + `Access-Control-Allow-Origin` + `X-User-Id, Authorization, Content-Type`) and set `VITE_BACKEND_DIRECT="true"`. Android APKs do not need CORS.
 
 ### 3. Build the Web Bundle & Create the Android Project
 ```bash
@@ -55,8 +63,8 @@ Google blocks browser popups inside Android WebViews (`403 disallowed_useragent`
    npm install @capacitor-firebase/authentication
    npx cap sync android
    ```
-2. In **Firebase Console** (project `prefab-cycling-fc43l` or your own Firebase project):
-   - Go to **Project Settings → Add app → Android** with package name `com.femcura.app`.
+2. In **Firebase Console** (project **`namcloudbackup`** for production):
+   - Go to **Project Settings → Add app → Android** with package name `com.eyeserv.period.tracker`.
    - Add your Android debug/release **SHA-1 fingerprint** (in Android Studio: Gradle → `android/app/Tasks/android/signingReport`).
    - Download `google-services.json` and place it at `android/app/google-services.json`.
 3. Under **Authentication → Sign-in method**, ensure **Google** is enabled, then rebuild the APK in Android Studio.

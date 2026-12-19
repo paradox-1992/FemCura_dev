@@ -10,6 +10,7 @@ import {
   Droplet,
   Loader2,
   Plus,
+  RotateCcw,
   ScanBarcode,
   Sparkles,
   Trash2,
@@ -17,7 +18,7 @@ import {
   Utensils,
   X,
 } from 'lucide-react';
-import { apiUrl } from '../lib/apiBase';
+import { estimateFoodPhoto, type FoodEstimateData } from '../lib/periodBackendApi';
 import { useBackHandler } from '../lib/backHandler';
 import { addDays, parseIsoDate } from '../lib/cycleMath';
 import {
@@ -30,7 +31,6 @@ import { NutritionBreakdownView } from './NutritionBreakdownView';
 import { NutritionProgramsView, ProgramArtwork } from './NutritionProgramsView';
 import type {
   CyclePhaseInfo,
-  GeneratedMealPlan,
   MealEntry,
   MealType,
   NutritionPreferences,
@@ -64,6 +64,38 @@ interface NutritionViewProps {
 
 type LogMethod = 'menu' | 'manual' | 'scan_meal' | 'scan_barcode';
 
+function formatFoodCountdown(seconds: number): string {
+  const safe = Math.max(0, Math.ceil(seconds));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  if (mins === 0) return `${secs}s`;
+  return `${mins}:${secs.toString().padStart(2, '0')}`;
+}
+
+function encodeResizedJpeg(
+  img: HTMLImageElement,
+  maxDim: number,
+  quality: number,
+): { base64: string; dataUrl: string } {
+  let { width, height } = img;
+  if (width > maxDim || height > maxDim) {
+    const ratio = Math.min(maxDim / width, maxDim / height);
+    width = Math.max(1, Math.round(width * ratio));
+    height = Math.max(1, Math.round(height * ratio));
+  }
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Canvas context unavailable.');
+  }
+  ctx.drawImage(img, 0, 0, width, height);
+  const dataUrl = canvas.toDataURL('image/jpeg', quality);
+  const base64 = dataUrl.split(',')[1] || '';
+  return { base64, dataUrl };
+}
+
 function fileToResizedBase64(
   file: File,
 ): Promise<{ base64: string; mimeType: string; previewUrl: string }> {
@@ -74,26 +106,21 @@ function fileToResizedBase64(
       const img = new Image();
       img.onerror = () => reject(new Error('Selected file is not a supported image.'));
       img.onload = () => {
-        const maxDim = 1024;
-        let { width, height } = img;
-        if (width > maxDim || height > maxDim) {
-          const ratio = Math.min(maxDim / width, maxDim / height);
-          width = Math.round(width * ratio);
-          height = Math.round(height * ratio);
+        try {
+          // AWS /v1/food recommends resizing long edge <= 1280px, JPEG quality 80 (~150-350 KB)
+          let encoded = encodeResizedJpeg(img, 1280, 0.8);
+          // Safety re-compression if base64 still exceeds safe threshold (< 5,000,000 chars / 3.5 MB decoded)
+          if (encoded.base64.length > 4_500_000) {
+            encoded = encodeResizedJpeg(img, 960, 0.65);
+          }
+          resolve({
+            base64: encoded.base64,
+            mimeType: 'image/jpeg',
+            previewUrl: encoded.dataUrl,
+          });
+        } catch (err) {
+          reject(err instanceof Error ? err : new Error('Unable to process image.'));
         }
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          reject(new Error('Canvas context unavailable.'));
-          return;
-        }
-        ctx.drawImage(img, 0, 0, width, height);
-        const mimeType = 'image/jpeg';
-        const dataUrl = canvas.toDataURL(mimeType, 0.85);
-        const base64 = dataUrl.split(',')[1] || '';
-        resolve({ base64, mimeType, previewUrl: dataUrl });
       };
       img.src = String(reader.result);
     };
@@ -108,7 +135,6 @@ export function NutritionView({
   nutritionPrefs,
   cyclePhase,
   pregnancy,
-  loggedSymptoms,
   meals,
   initialScreen,
   onConsumeInitialScreen,
@@ -146,20 +172,38 @@ export function NutritionView({
   const [photoPreview, setPhotoPreview] = useState('');
   const [analyzing, setAnalyzing] = useState(false);
   const [analyzeError, setAnalyzeError] = useState('');
-  const [parsedDraft, setParsedDraft] = useState<Omit<MealEntry, 'id' | 'userId' | 'date'> | null>(
-    null,
-  );
+  const [foodEstimate, setFoodEstimate] = useState<FoodEstimateData | null>(null);
+  const [foodRateLimitSec, setFoodRateLimitSec] = useState(0);
+  const [foodRetryable, setFoodRetryable] = useState(false);
 
-  const [aiMeals, setAiMeals] = useState<PlannedMealRecipe[] | null>(null);
-  const [generatingAiPlan, setGeneratingAiPlan] = useState(false);
+  // Manual meal logging fields (AWS /v1/food is photo-only)
+  const [manualName, setManualName] = useState('');
+  const [manualCalories, setManualCalories] = useState('');
+  const [manualProtein, setManualProtein] = useState('');
+  const [manualCarbs, setManualCarbs] = useState('');
+  const [manualFat, setManualFat] = useState('');
+  const [manualError, setManualError] = useState('');
+
+  const [planSeedOffset, setPlanSeedOffset] = useState(0);
+  const [refreshingPlan, setRefreshingPlan] = useState(false);
   const [tipIndex, setTipIndex] = useState(0);
   const [confirmDeleteMealId, setConfirmDeleteMealId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (foodRateLimitSec <= 0) return;
+    const timer = window.setInterval(() => {
+      setFoodRateLimitSec((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [foodRateLimitSec]);
 
   useBackHandler(logSheetOpen, () => {
     if (logMethod !== 'menu') {
       setLogMethod('menu');
-      setParsedDraft(null);
+      setFoodEstimate(null);
       setAnalyzeError('');
+      setFoodRetryable(false);
+      setManualError('');
       return true;
     }
     setLogSheetOpen(false);
@@ -232,12 +276,13 @@ export function NutritionView({
   );
 
   const plannedMeals = useMemo(() => {
-    if (aiMeals && aiMeals.length > 0) return aiMeals;
-    return buildPersonalizedDailyMealPlan(nutritionPrefs, targets, activeStageLabel, selectedDate);
-  }, [aiMeals, nutritionPrefs, targets, activeStageLabel, selectedDate]);
+    const planDateKey =
+      planSeedOffset === 0 ? selectedDate : addDays(selectedDate, planSeedOffset * 3);
+    return buildPersonalizedDailyMealPlan(nutritionPrefs, targets, activeStageLabel, planDateKey);
+  }, [planSeedOffset, nutritionPrefs, targets, activeStageLabel, selectedDate]);
 
   useEffect(() => {
-    setAiMeals(null);
+    setPlanSeedOffset(0);
   }, [
     nutritionPrefs.dietType,
     nutritionPrefs.mealsPerDay,
@@ -353,65 +398,21 @@ export function NutritionView({
     onNotify(`Added to ${item.slotLabel} (+${item.calories} cal)`);
   }
 
-  async function handleGenerateAiMealPlan() {
-    setGeneratingAiPlan(true);
-    try {
-      const res = await fetch(apiUrl('/api/nutrition/meal-plan'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          phaseName: activeStageLabel,
-          trackingMode: profile.trackingMode,
-          dietaryPreference: `${nutritionPrefs.dietType} (${nutritionPrefs.cuisine} cuisine, ${nutritionPrefs.mealsPerDay} meals/day, allergies: ${nutritionPrefs.allergies.join(', ')})`,
-          symptoms: loggedSymptoms,
-          calorieGoal: targets.calories,
-          ironGoalMg: profile.ironGoalMg,
-          folateGoalMcg: profile.folateGoalMcg,
-        }),
-      });
-      const data = (await res.json()) as GeneratedMealPlan & { error?: string };
-      if (!res.ok || !Array.isArray(data.meals)) {
-        throw new Error(data.error || 'Could not refresh meal plan.');
-      }
-      const tones: PlannedMealRecipe['imageTone'][] = ['emerald', 'amber', 'rose', 'violet', 'sky'];
-      const mapped: PlannedMealRecipe[] = data.meals.map((m, idx) => ({
-        id: `ai_plan_${Date.now()}_${idx}`,
-        slotLabel: m.mealType.charAt(0).toUpperCase() + m.mealType.slice(1),
-        mealType: m.mealType,
-        name: m.name,
-        calories: Math.round(Number(m.calories) || 400),
-        carbsG: Math.round(Number(m.carbsG) || 45),
-        proteinG: Math.round(Number(m.proteinG) || 25),
-        fatG: Math.round(Number(m.fatG) || 14),
-        ironMg: Math.round((Number(m.ironMg) || 3.5) * 10) / 10,
-        folateMcg: Math.round(Number(m.folateMcg) || 120),
-        magnesiumMg: Math.round(Number(m.magnesiumMg) || 95),
-        calciumMg: Math.round(Number(m.calciumMg) || 120),
-        ingredients:
-          Array.isArray(m.ingredients) && m.ingredients.length > 0
-            ? m.ingredients
-            : ['Fresh seasonal produce', 'Quality protein source', 'Whole grains & healthy fat'],
-        recipeSteps: [
-          'Prep and wash all fresh ingredients cleanly.',
-          'Cook the protein and whole-grain base gently using olive or avocado oil.',
-          'Combine in a warm bowl, season with herbs and fresh citrus, and enjoy mindfully.',
-        ],
-        cycleNote: m.cycleNote || `Personalized for ${activeStageLabel}.`,
-        imageTone: tones[idx % tones.length],
-      }));
-      setAiMeals(mapped);
-      onNotify('Fresh AI meal plan ready');
-    } catch {
-      onNotify('AI planner unavailable right now — showing your personalized plan');
-    } finally {
-      setGeneratingAiPlan(false);
-    }
+  function handleRefreshMealPlan() {
+    setRefreshingPlan(true);
+    setPlanSeedOffset((prev) => (prev + 1) % 7);
+    onNotify('Refreshed your personalized meal plan');
+    window.setTimeout(() => {
+      setRefreshingPlan(false);
+    }, 260);
   }
 
   async function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
     setAnalyzeError('');
+    setFoodRetryable(false);
+    setFoodEstimate(null);
     try {
       const processed = await fileToResizedBase64(file);
       setPhotoBase64(processed.base64);
@@ -422,83 +423,156 @@ export function NutritionView({
     }
   }
 
-  async function handleAnalyzeFood(e: React.FormEvent) {
-    e.preventDefault();
-    if (!mealQuery.trim() && !photoBase64) {
-      setAnalyzeError(
-        logMethod === 'scan_barcode'
-          ? 'Upload a package nutrition label photo or type the product name.'
-          : 'Describe what you ate or attach a meal photo.',
-      );
+  async function runFoodPhotoEstimate() {
+    if (analyzing || foodRateLimitSec > 0) return;
+    if (!photoBase64) {
+      setAnalyzeError('Please take or select a meal photo first.');
       return;
     }
+
     setAnalyzing(true);
     setAnalyzeError('');
-    setParsedDraft(null);
+    setFoodRetryable(false);
+    setFoodEstimate(null);
 
     try {
-      const promptPrefix =
-        logMethod === 'scan_barcode'
-          ? `Packaged food / barcode label scan (${selectedMealSlot}): `
-          : `${selectedMealSlot}: `;
-      const res = await fetch(apiUrl('/api/nutrition/analyze-meal'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          description: mealQuery.trim() ? `${promptPrefix}${mealQuery.trim()}` : promptPrefix,
-          imageBase64: photoBase64 || undefined,
-          mimeType: photoBase64 ? photoMime : undefined,
-          phaseName: activeStageLabel,
-          trackingMode: profile.trackingMode,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Could not analyze meal.');
+      const result = await estimateFoodPhoto(photoBase64, photoMime, mealQuery);
+      if (result.ok) {
+        setFoodEstimate(result.value);
+        return;
       }
-      setParsedDraft({
-        name: String(data.name || mealQuery || 'Logged Meal').slice(0, 120),
-        mealType: selectedMealSlot,
-        calories: Math.round(Number(data.calories) || 0),
-        proteinG: Math.round((Number(data.proteinG) || 0) * 10) / 10,
-        carbsG: Math.round((Number(data.carbsG) || 0) * 10) / 10,
-        fatG: Math.round((Number(data.fatG) || 0) * 10) / 10,
-        ironMg: Math.round((Number(data.ironMg) || 0) * 10) / 10,
-        folateMcg: Math.round(Number(data.folateMcg) || 0),
-        magnesiumMg: Math.round(Number(data.magnesiumMg) || 0),
-        calciumMg: Math.round(Number(data.calciumMg) || 0),
-        cycleNote: String(data.cycleNote || '').slice(0, 300),
-      });
-    } catch (err) {
-      setAnalyzeError(err instanceof Error ? err.message : 'Analysis failed.');
+
+      if (result.kind === 'invalid_photo') {
+        setAnalyzeError(`This photo can't be used: ${result.reason}`);
+      } else if (result.kind === 'photo_too_large') {
+        setAnalyzeError('That photo is too large. Please try a smaller or closer photo.');
+      } else if (result.kind === 'rate_limited') {
+        setFoodRateLimitSec(result.retryAfterSeconds);
+        setAnalyzeError(
+          `Hourly food photo limit reached. You can scan another photo in ${formatFoodCountdown(result.retryAfterSeconds)}.`,
+        );
+      } else if (result.kind === 'unavailable') {
+        setAnalyzeError(
+          'Food scanner is temporarily unavailable. Try again, or pick a different photo if this one may be corrupted.',
+        );
+        setFoodRetryable(true);
+      } else if (result.kind === 'unauthorized') {
+        setAnalyzeError(result.message);
+      } else if (result.kind === 'offline') {
+        setAnalyzeError('No internet connection. Check your network and try again.');
+        setFoodRetryable(true);
+      } else if (result.kind === 'timeout') {
+        setAnalyzeError('Photo analysis timed out. Please try again.');
+        setFoodRetryable(true);
+      } else {
+        setAnalyzeError(
+          `Something went wrong while analyzing your photo${result.requestId ? ` (ref ${result.requestId})` : ''}.`,
+        );
+        setFoodRetryable(true);
+      }
+    } catch {
+      setAnalyzeError('Could not analyze photo right now. Please try again.');
+      setFoodRetryable(true);
     } finally {
       setAnalyzing(false);
     }
   }
 
-  async function handleSaveParsedMeal() {
-    if (!parsedDraft) return;
+  async function handleAnalyzeFood(e: React.FormEvent) {
+    e.preventDefault();
+    await runFoodPhotoEstimate();
+  }
+
+  async function handleSaveFoodEstimate() {
+    if (!foodEstimate || !foodEstimate.foodDetected) return;
+    const itemSummary = foodEstimate.items
+      .map((i) => i.name.trim())
+      .filter(Boolean)
+      .slice(0, 3)
+      .join(', ');
+    const mealName = (itemSummary || mealQuery.trim() || 'Scanned Meal').slice(0, 120);
+    const rangeNote = `Estimated ${foodEstimate.totalLow}–${foodEstimate.totalHigh} kcal (${foodEstimate.confidence} confidence).${foodEstimate.notes ? ` ${foodEstimate.notes}` : ''}`;
+
     await onAddMeal({
       id: `meal_${Date.now()}`,
       userId: profile.userId,
       date: selectedDate,
-      ...parsedDraft,
+      mealType: selectedMealSlot,
+      name: mealName,
+      calories: foodEstimate.totalBest,
+      proteinG: 0,
+      carbsG: 0,
+      fatG: 0,
+      ironMg: 0,
+      folateMcg: 0,
+      magnesiumMg: 0,
+      calciumMg: 0,
+      cycleNote: rangeNote.slice(0, 300),
     });
-    onNotify(`Logged ${parsedDraft.name}`);
-    setParsedDraft(null);
+    onNotify(`Logged ${mealName} (~${foodEstimate.totalBest} kcal)`);
+    setFoodEstimate(null);
     setMealQuery('');
     setPhotoBase64('');
     setPhotoPreview('');
+    setAnalyzeError('');
+    setFoodRetryable(false);
     setLogMethod('menu');
     setLogSheetOpen(false);
     if (fileInputRef.current) fileInputRef.current.value = '';
+  }
+
+  async function handleSaveManualMeal(e: React.FormEvent) {
+    e.preventDefault();
+    const trimmedName = manualName.trim();
+    const kcal = Math.round(Number(manualCalories));
+    if (!trimmedName) {
+      setManualError('Please enter a meal name.');
+      return;
+    }
+    if (!manualCalories.trim() || Number.isNaN(kcal) || kcal < 0 || kcal > 10000) {
+      setManualError('Please enter a valid calorie amount (0–10000 kcal).');
+      return;
+    }
+
+    const proteinG = Math.max(0, Math.round((Number(manualProtein) || 0) * 10) / 10);
+    const carbsG = Math.max(0, Math.round((Number(manualCarbs) || 0) * 10) / 10);
+    const fatG = Math.max(0, Math.round((Number(manualFat) || 0) * 10) / 10);
+
+    await onAddMeal({
+      id: `meal_${Date.now()}`,
+      userId: profile.userId,
+      date: selectedDate,
+      mealType: selectedMealSlot,
+      name: trimmedName.slice(0, 120),
+      calories: kcal,
+      proteinG,
+      carbsG,
+      fatG,
+      ironMg: 0,
+      folateMcg: 0,
+      magnesiumMg: 0,
+      calciumMg: 0,
+      cycleNote: `Logged manually for ${activeStageLabel}.`,
+    });
+
+    onNotify(`Logged ${trimmedName} (${kcal} cal)`);
+    setManualName('');
+    setManualCalories('');
+    setManualProtein('');
+    setManualCarbs('');
+    setManualFat('');
+    setManualError('');
+    setLogMethod('menu');
+    setLogSheetOpen(false);
   }
 
   function openLoggingModal(slot: MealType = 'breakfast') {
     setSelectedMealSlot(slot);
     setLogMethod('menu');
     setAnalyzeError('');
-    setParsedDraft(null);
+    setFoodRetryable(false);
+    setFoodEstimate(null);
+    setManualError('');
     setLogSheetOpen(true);
   }
 
@@ -824,16 +898,16 @@ export function NutritionView({
           </div>
           <button
             type="button"
-            disabled={generatingAiPlan}
-            onClick={() => void handleGenerateAiMealPlan()}
+            disabled={refreshingPlan}
+            onClick={handleRefreshMealPlan}
             className="min-h-[34px] px-3 rounded-full bg-[#8357E8]/12 border border-[#8357E8]/35 hover:border-[#8357E8] text-[11px] font-semibold text-[#8357E8] dark:text-[#C4B5FD] inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors"
           >
-            {generatingAiPlan ? (
+            {refreshingPlan ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
             ) : (
               <Sparkles className="w-3.5 h-3.5" />
             )}
-            <span>{generatingAiPlan ? 'Updating...' : 'AI Fresh Plan'}</span>
+            <span>{refreshingPlan ? 'Updating...' : 'Fresh Plan'}</span>
           </button>
         </div>
 
@@ -1058,8 +1132,10 @@ export function NutritionView({
                     type="button"
                     onClick={() => {
                       setLogMethod('menu');
-                      setParsedDraft(null);
+                      setFoodEstimate(null);
                       setAnalyzeError('');
+                      setFoodRetryable(false);
+                      setManualError('');
                     }}
                     aria-label="Back to logging options"
                     className="w-8 h-8 rounded-full bg-[var(--fc-surface-muted)] text-[var(--fc-text)] flex items-center justify-center cursor-pointer"
@@ -1073,8 +1149,8 @@ export function NutritionView({
                     : logMethod === 'scan_meal'
                       ? 'Scan Meal Photo'
                       : logMethod === 'scan_barcode'
-                        ? 'Scan Food Label'
-                        : 'Log Meal'}
+                        ? 'Scan Food / Label Photo'
+                        : 'Log Meal Manually'}
                 </h2>
               </div>
               <button
@@ -1119,22 +1195,6 @@ export function NutritionView({
               <div className="space-y-2.5">
                 <button
                   type="button"
-                  onClick={() => setLogMethod('manual')}
-                  className="w-full rounded-2xl bg-[var(--fc-surface-muted)] border border-[var(--fc-border)] hover:border-[#8357E8] p-4 flex items-center gap-3.5 text-left cursor-pointer transition-colors"
-                >
-                  <span className="w-11 h-11 rounded-2xl bg-[#8357E8]/14 text-[#8357E8] dark:text-[#C4B5FD] flex items-center justify-center shrink-0">
-                    <Utensils className="w-5 h-5" />
-                  </span>
-                  <div className="space-y-0.5">
-                    <div className="text-sm font-bold text-[var(--fc-text)]">Log Meal</div>
-                    <div className="text-xs text-[var(--fc-text-secondary)]">
-                      Type what you ate for instant calorie & macro estimates
-                    </div>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
                   onClick={() => {
                     setLogMethod('scan_meal');
                     fileInputRef.current?.click();
@@ -1145,9 +1205,9 @@ export function NutritionView({
                     <Camera className="w-5 h-5" />
                   </span>
                   <div className="space-y-0.5">
-                    <div className="text-sm font-bold text-[var(--fc-text)]">Scan Meal</div>
+                    <div className="text-sm font-bold text-[var(--fc-text)]">Scan Meal Photo</div>
                     <div className="text-xs text-[var(--fc-text-secondary)]">
-                      Snap or upload a plate photo for AI nutrition analysis
+                      Snap or upload a plate photo for an estimated calorie range
                     </div>
                   </div>
                 </button>
@@ -1165,100 +1225,358 @@ export function NutritionView({
                   </span>
                   <div className="space-y-0.5">
                     <div className="text-sm font-bold text-[var(--fc-text)]">
-                      Scan Barcode / Label
+                      Scan Packaged Food / Label
                     </div>
                     <div className="text-xs text-[var(--fc-text-secondary)]">
-                      Upload a nutrition facts label or enter a packaged food
+                      Upload a photo of your food or snack for an instant estimate
+                    </div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setManualError('');
+                    setLogMethod('manual');
+                  }}
+                  className="w-full rounded-2xl bg-[var(--fc-surface-muted)] border border-[var(--fc-border)] hover:border-[#8357E8] p-4 flex items-center gap-3.5 text-left cursor-pointer transition-colors"
+                >
+                  <span className="w-11 h-11 rounded-2xl bg-[#8357E8]/14 text-[#8357E8] dark:text-[#C4B5FD] flex items-center justify-center shrink-0">
+                    <Utensils className="w-5 h-5" />
+                  </span>
+                  <div className="space-y-0.5">
+                    <div className="text-sm font-bold text-[var(--fc-text)]">Log Meal Manually</div>
+                    <div className="text-xs text-[var(--fc-text-secondary)]">
+                      Enter meal name, calories, and optional macros directly
                     </div>
                   </div>
                 </button>
               </div>
-            ) : (
-              <form onSubmit={handleAnalyzeFood} className="space-y-3.5">
-
-                <input
-                  type="text"
-                  maxLength={400}
-                  value={mealQuery}
-                  onChange={(e) => setMealQuery(e.target.value)}
-                  placeholder={
-                    logMethod === 'scan_barcode'
-                      ? 'e.g. Chobani Plain Greek Yogurt 170g or attach label photo'
-                      : 'e.g. Grilled salmon, quinoa, avocado & spinach'
-                  }
-                  className="w-full min-h-[46px] px-3.5 rounded-xl bg-[var(--fc-surface-muted)] border border-[var(--fc-border)] text-sm text-[var(--fc-text)] placeholder:text-[var(--fc-text-secondary)]/70 focus:outline-none focus:border-[#8357E8]"
-                />
-
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="min-h-[44px] px-4 rounded-xl bg-[var(--fc-surface-muted)] border border-[var(--fc-border)] text-xs font-semibold text-[var(--fc-text)] inline-flex items-center gap-2 cursor-pointer"
-                  >
-                    <Camera className="w-4 h-4 text-[#2BB3A3]" />
-                    {photoPreview ? 'Change Photo' : 'Add Photo'}
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={analyzing}
-                    className="fc-btn-primary flex-1 min-h-[44px] disabled:opacity-50 text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
-                  >
-                    {analyzing && <Loader2 className="w-4 h-4 animate-spin" />}
-                    {analyzing ? 'Analyzing...' : 'Analyze Nutrition'}
-                  </button>
+            ) : logMethod === 'manual' ? (
+              <form onSubmit={handleSaveManualMeal} className="space-y-3.5">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-[var(--fc-text-secondary)]">
+                    Meal name
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={120}
+                    value={manualName}
+                    onChange={(e) => {
+                      setManualName(e.target.value);
+                      setManualError('');
+                    }}
+                    placeholder="e.g. Grilled salmon, quinoa & spinach"
+                    className="w-full min-h-[46px] px-3.5 rounded-xl bg-[var(--fc-surface-muted)] border border-[var(--fc-border)] text-sm text-[var(--fc-text)] placeholder:text-[var(--fc-text-secondary)]/70 focus:outline-none focus:border-[#8357E8]"
+                  />
                 </div>
 
-                {photoPreview && (
-                  <div className="relative inline-block">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-[var(--fc-text-secondary)]">
+                    Calories (kcal)
+                  </label>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min={0}
+                    max={10000}
+                    value={manualCalories}
+                    onChange={(e) => {
+                      setManualCalories(e.target.value);
+                      setManualError('');
+                    }}
+                    placeholder="e.g. 520"
+                    className="w-full min-h-[46px] px-3.5 rounded-xl bg-[var(--fc-surface-muted)] border border-[var(--fc-border)] text-sm font-mono text-[var(--fc-text)] placeholder:text-[var(--fc-text-secondary)]/70 focus:outline-none focus:border-[#8357E8]"
+                  />
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-medium text-[var(--fc-text-secondary)]">
+                      Protein (g)
+                    </label>
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      min={0}
+                      max={500}
+                      value={manualProtein}
+                      onChange={(e) => setManualProtein(e.target.value)}
+                      placeholder="Optional"
+                      className="w-full min-h-[42px] px-3 rounded-xl bg-[var(--fc-surface-muted)] border border-[var(--fc-border)] text-xs font-mono text-[var(--fc-text)] placeholder:text-[var(--fc-text-secondary)]/60 focus:outline-none focus:border-[#8357E8]"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-medium text-[var(--fc-text-secondary)]">
+                      Carbs (g)
+                    </label>
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      min={0}
+                      max={1000}
+                      value={manualCarbs}
+                      onChange={(e) => setManualCarbs(e.target.value)}
+                      placeholder="Optional"
+                      className="w-full min-h-[42px] px-3 rounded-xl bg-[var(--fc-surface-muted)] border border-[var(--fc-border)] text-xs font-mono text-[var(--fc-text)] placeholder:text-[var(--fc-text-secondary)]/60 focus:outline-none focus:border-[#8357E8]"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-medium text-[var(--fc-text-secondary)]">
+                      Fat (g)
+                    </label>
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      min={0}
+                      max={500}
+                      value={manualFat}
+                      onChange={(e) => setManualFat(e.target.value)}
+                      placeholder="Optional"
+                      className="w-full min-h-[42px] px-3 rounded-xl bg-[var(--fc-surface-muted)] border border-[var(--fc-border)] text-xs font-mono text-[var(--fc-text)] placeholder:text-[var(--fc-text-secondary)]/60 focus:outline-none focus:border-[#8357E8]"
+                    />
+                  </div>
+                </div>
+
+                {manualError && (
+                  <p className="text-xs font-medium text-[#E63946]" role="alert">
+                    {manualError}
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  className="fc-btn-primary w-full min-h-[46px] text-sm font-semibold cursor-pointer"
+                >
+                  Save to {selectedMealSlot.charAt(0).toUpperCase() + selectedMealSlot.slice(1)}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLogMethod('scan_meal');
+                    fileInputRef.current?.click();
+                  }}
+                  className="w-full py-1.5 text-xs font-semibold text-[#8357E8] dark:text-[#C4B5FD] hover:underline cursor-pointer"
+                >
+                  Have a photo? Scan Meal Photo instead
+                </button>
+              </form>
+            ) : (
+              <form onSubmit={handleAnalyzeFood} className="space-y-3.5">
+                {photoPreview ? (
+                  <div className="relative rounded-2xl overflow-hidden border border-[var(--fc-border)] bg-[var(--fc-surface-muted)]">
                     <img
                       src={photoPreview}
-                      alt="Selected food preview"
-                      className="h-28 w-44 object-cover rounded-xl border border-[var(--fc-border)]"
+                      alt="Selected meal preview"
+                      className="h-44 w-full object-cover"
                     />
                     <button
                       type="button"
                       onClick={() => {
                         setPhotoBase64('');
                         setPhotoPreview('');
+                        setFoodEstimate(null);
+                        setAnalyzeError('');
+                        setFoodRetryable(false);
                         if (fileInputRef.current) fileInputRef.current.value = '';
                       }}
                       aria-label="Remove photo"
-                      className="absolute -top-2 -right-2 w-6 h-6 rounded-full bg-[#E63946] text-white flex items-center justify-center cursor-pointer"
+                      className="absolute top-2.5 right-2.5 w-8 h-8 rounded-full bg-black/65 text-white flex items-center justify-center cursor-pointer"
                     >
-                      <X className="w-3.5 h-3.5" />
+                      <X className="w-4 h-4" />
                     </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="w-full min-h-[112px] rounded-2xl border-2 border-dashed border-[var(--fc-border)] hover:border-[#2BB3A3] bg-[var(--fc-surface-muted)]/70 flex flex-col items-center justify-center gap-2 p-4 text-center transition-colors cursor-pointer"
+                  >
+                    <Camera className="w-6 h-6 text-[#2BB3A3]" />
+                    <span className="text-sm font-semibold text-[var(--fc-text)]">
+                      Tap to take or select a meal photo
+                    </span>
+                    <span className="text-[11px] text-[var(--fc-text-secondary)]">
+                      JPEG, PNG, or WebP · automatically resized for fast analysis
+                    </span>
+                  </button>
+                )}
+
+                <div className="space-y-1">
+                  <input
+                    type="text"
+                    maxLength={200}
+                    value={mealQuery}
+                    onChange={(e) => setMealQuery(e.target.value)}
+                    placeholder="Optional note (e.g. 2 slices, no oil, restaurant portion)"
+                    className="w-full min-h-[46px] px-3.5 rounded-xl bg-[var(--fc-surface-muted)] border border-[var(--fc-border)] text-sm text-[var(--fc-text)] placeholder:text-[var(--fc-text-secondary)]/70 focus:outline-none focus:border-[#8357E8]"
+                  />
+                  {mealQuery.length > 150 && (
+                    <div className="text-[10px] font-mono text-right text-[var(--fc-text-secondary)]">
+                      {mealQuery.length}/200
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    disabled={analyzing}
+                    onClick={() => fileInputRef.current?.click()}
+                    className="min-h-[44px] px-4 rounded-xl bg-[var(--fc-surface-muted)] border border-[var(--fc-border)] text-xs font-semibold text-[var(--fc-text)] disabled:opacity-50 inline-flex items-center gap-2 cursor-pointer"
+                  >
+                    <Camera className="w-4 h-4 text-[#2BB3A3]" />
+                    {photoPreview ? 'Change Photo' : 'Add Photo'}
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={analyzing || foodRateLimitSec > 0 || !photoBase64}
+                    className="fc-btn-primary flex-1 min-h-[44px] disabled:opacity-50 text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    {analyzing && <Loader2 className="w-4 h-4 animate-spin" />}
+                    {analyzing
+                      ? 'Estimating...'
+                      : foodRateLimitSec > 0
+                        ? `Wait ${formatFoodCountdown(foodRateLimitSec)}`
+                        : 'Estimate Calories'}
+                  </button>
+                </div>
+
+                {foodRateLimitSec > 0 && (
+                  <div className="rounded-xl bg-[#FF9E6D]/12 border border-[#FF9E6D]/35 px-3.5 py-2.5 text-xs text-[#D96B38] dark:text-[#FF9E6D] flex items-center justify-between gap-2">
+                    <span>Hourly food photo limit reached. Try again shortly.</span>
+                    <span className="font-mono font-bold tabular-nums shrink-0">
+                      {formatFoodCountdown(foodRateLimitSec)}
+                    </span>
                   </div>
                 )}
 
-                {analyzeError && (
-                  <p className="text-xs font-medium text-[#E63946]" role="alert">
-                    {analyzeError}
-                  </p>
+                {analyzeError && foodRateLimitSec === 0 && (
+                  <div
+                    role="alert"
+                    className="rounded-xl bg-[#E63946]/10 border border-[#E63946]/30 px-3.5 py-2.5 space-y-2"
+                  >
+                    <p className="text-xs font-medium text-[#E63946] leading-relaxed">
+                      {analyzeError}
+                    </p>
+                    {foodRetryable && photoBase64 && (
+                      <button
+                        type="button"
+                        disabled={analyzing}
+                        onClick={() => void runFoodPhotoEstimate()}
+                        className="min-h-[32px] px-3 rounded-full bg-[#E63946] hover:bg-[#D12B38] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        Try again
+                      </button>
+                    )}
+                  </div>
                 )}
 
-                {parsedDraft && (
-                  <div className="rounded-2xl bg-[var(--fc-surface-muted)] border border-[#2BB3A3]/45 p-4 space-y-3">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="font-bold text-sm text-[var(--fc-text)]">
-                        {parsedDraft.name}
+                {foodEstimate && !foodEstimate.foodDetected && (
+                  <div className="rounded-2xl bg-[var(--fc-surface-muted)] border border-[var(--fc-border)] p-4 space-y-3">
+                    <div className="space-y-1">
+                      <div className="text-sm font-bold text-[var(--fc-text)]">
+                        I couldn’t see any food in this photo
                       </div>
-                      <span className="font-mono text-sm font-bold text-[#1E9E6A] dark:text-[#2BB3A3] shrink-0">
-                        {parsedDraft.calories} cal
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap gap-3 text-xs font-mono text-[var(--fc-text-secondary)]">
-                      <span>C {parsedDraft.carbsG}g</span>
-                      <span>P {parsedDraft.proteinG}g</span>
-                      <span>F {parsedDraft.fatG}g</span>
-                      <span>Iron {parsedDraft.ironMg}mg</span>
+                      {foodEstimate.notes && (
+                        <p className="text-xs text-[var(--fc-text-secondary)] leading-relaxed">
+                          {foodEstimate.notes}
+                        </p>
+                      )}
                     </div>
                     <button
                       type="button"
-                      onClick={() => void handleSaveParsedMeal()}
+                      onClick={() => fileInputRef.current?.click()}
+                      className="w-full min-h-[42px] rounded-full fc-btn-secondary text-xs font-semibold cursor-pointer"
+                    >
+                      Try Another Photo
+                    </button>
+                    <p className="text-[11px] text-[var(--fc-text-secondary)] leading-snug">
+                      {foodEstimate.disclaimer}
+                    </p>
+                  </div>
+                )}
+
+                {foodEstimate && foodEstimate.foodDetected && (
+                  <div className="rounded-2xl bg-[var(--fc-surface-muted)] border border-[#2BB3A3]/45 p-4 space-y-3.5">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="space-y-0.5 min-w-0">
+                        <div className="text-base font-bold text-[var(--fc-text)] leading-tight">
+                          About {foodEstimate.totalBest} kcal
+                        </div>
+                        <div className="text-xs font-mono tabular-nums text-[var(--fc-text-secondary)]">
+                          Range: {foodEstimate.totalLow}–{foodEstimate.totalHigh} kcal
+                        </div>
+                      </div>
+                      <span
+                        className={`shrink-0 px-2.5 py-1 rounded-full text-[11px] font-semibold capitalize ${
+                          foodEstimate.confidence === 'high'
+                            ? 'bg-[#2BB3A3]/18 text-[#1E9E6A] dark:text-[#2BB3A3]'
+                            : foodEstimate.confidence === 'medium'
+                              ? 'bg-[#8357E8]/15 text-[#8357E8] dark:text-[#C4B5FD]'
+                              : 'bg-[#FF9E6D]/18 text-[#D96B38] dark:text-[#FF9E6D]'
+                        }`}
+                      >
+                        {foodEstimate.confidence} confidence
+                      </span>
+                    </div>
+
+                    {foodEstimate.confidence === 'low' && (
+                      <div className="rounded-xl bg-[#FF9E6D]/12 border border-[#FF9E6D]/30 px-3 py-2 text-[11px] text-[var(--fc-text-secondary)] leading-relaxed">
+                        Low confidence — adding a short note about portion size or ingredients above and re-scanning can narrow the range.
+                      </div>
+                    )}
+
+                    {foodEstimate.items.length > 0 && (
+                      <div className="space-y-2 border-t border-[var(--fc-border)] pt-2.5">
+                        {foodEstimate.items.map((item, idx) => (
+                          <div
+                            key={`${item.name}_${idx}`}
+                            className="flex items-start justify-between gap-3 text-xs"
+                          >
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              <div className="font-semibold text-[var(--fc-text)] break-words leading-snug">
+                                {item.name}
+                              </div>
+                              {item.portion && (
+                                <div className="text-[11px] text-[var(--fc-text-secondary)] break-words leading-snug">
+                                  {item.portion}
+                                </div>
+                              )}
+                            </div>
+                            <div className="text-right font-mono tabular-nums shrink-0">
+                              <div className="font-bold text-[var(--fc-text)]">
+                                ~{item.caloriesBest} kcal
+                              </div>
+                              <div className="text-[10px] text-[var(--fc-text-secondary)]">
+                                {item.caloriesLow}–{item.caloriesHigh}
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {foodEstimate.notes && (
+                      <p className="text-xs text-[var(--fc-text-secondary)] leading-relaxed border-t border-[var(--fc-border)] pt-2.5">
+                        {foodEstimate.notes}
+                      </p>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => void handleSaveFoodEstimate()}
                       className="w-full min-h-[44px] rounded-full bg-[#2BB3A3] hover:bg-[#23998B] text-white text-sm font-bold cursor-pointer"
                     >
-                      Save to {selectedMealSlot.charAt(0).toUpperCase() + selectedMealSlot.slice(1)}
+                      Save to {selectedMealSlot.charAt(0).toUpperCase() + selectedMealSlot.slice(1)} (~
+                      {foodEstimate.totalBest} kcal)
                     </button>
+
+                    <p className="text-[11px] text-[var(--fc-text-secondary)] leading-snug">
+                      {foodEstimate.disclaimer}
+                    </p>
                   </div>
                 )}
               </form>
